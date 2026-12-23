@@ -16,6 +16,13 @@
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --shadow: 0 14px 34px rgba(2, 6, 18, .45);
   }
+  :root[data-theme="light"] {
+    --bg: #f7f3ea; --bg-2: #fffdf6; --panel: #ffffff; --panel-2: #f1ead8;
+    --line: #ddd2b8; --ink: #17130b; --muted: #6f6753; --quiet: #938a72;
+    --amber: #e8a812; --amber-2: #d67f1f; --violet: #6c5ce7; --teal: #0d9488;
+    --green: #15803d; --rose: #e11d48;
+    --shadow: 0 14px 34px rgba(120, 90, 20, .16);
+  }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   body {
@@ -75,6 +82,74 @@
   .side-stats { display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--muted); }
   .side-stats b { float: right; color: var(--ink); font-family: var(--mono); font-weight: 600; }
   .side-foot { margin-top: auto; color: var(--quiet); font-size: 12px; line-height: 1.6; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px;
+    border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+    font-size: 12.5px; font-weight: 700; color: var(--muted);
+  }
+  .status-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+  .status-pill.busy .dot { background: var(--amber); animation: pulse 1s ease-in-out infinite; }
+  .status-pill.error .dot { background: var(--rose); }
+  .kbd {
+    font-family: var(--mono); font-size: 11px; border: 1px solid var(--line);
+    border-bottom-width: 2px; border-radius: 6px; padding: 2px 6px; color: var(--muted);
+    background: var(--panel);
+  }
+  .preset-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .preset {
+    flex: 1; min-width: 96px; padding: 10px 12px; text-align: left;
+    background: var(--panel); border: 1px solid var(--line); color: var(--ink);
+    font-weight: 600; font-size: 13px;
+  }
+  .preset small { display: block; font-weight: 400; color: var(--quiet); font-size: 11.5px; }
+  .preset:hover, .preset.active { border-color: var(--amber); }
+  .msg-actions { display: flex; gap: 8px; margin-top: 8px; }
+  .msg-actions button {
+    padding: 5px 10px; font-size: 12px; font-weight: 600;
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+  }
+  .msg-actions button:hover { color: var(--ink); border-color: var(--amber); }
+  .bubble code {
+    font-family: var(--mono); font-size: .92em; background: rgba(245, 184, 75, .14);
+    padding: 1px 5px; border-radius: 5px;
+  }
+  .bubble pre {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px; overflow-x: auto; margin: 10px 0;
+  }
+  .bubble pre code { background: transparent; padding: 0; }
+  .bubble h3, .bubble h4 { margin: 12px 0 6px; font-size: 15px; }
+  .bubble ul, .bubble ol { margin: 8px 0; padding-left: 22px; }
+  .bubble li { margin: 3px 0; }
+  .suggestion-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 16px; text-align: left; }
+  .suggestion {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 13px; color: var(--ink); font-size: 13.5px; line-height: 1.45;
+  }
+  .suggestion:hover { border-color: var(--amber); }
+  .suggestion b { display: block; margin-bottom: 4px; }
+  .palette-backdrop {
+    position: fixed; inset: 0; z-index: 50; display: grid; place-items: start center;
+    padding-top: 12vh; background: rgba(2, 6, 18, .6); backdrop-filter: blur(3px);
+  }
+  .palette-backdrop[hidden] { display: none; }
+  .palette {
+    width: min(620px, calc(100vw - 32px)); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .palette input { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 15px 16px; font-size: 15px; }
+  .palette-list { max-height: 340px; overflow-y: auto; padding: 8px; }
+  .palette-item {
+    display: flex; width: 100%; gap: 10px; align-items: center; padding: 11px 12px;
+    background: transparent; border: 0; border-radius: 10px; color: var(--ink);
+    font-size: 14px; text-align: left;
+  }
+  .palette-item small { margin-left: auto; color: var(--quiet); font-family: var(--mono); }
+  .palette-item.active, .palette-item:hover { background: var(--panel); }
+  .summary-lines { display: grid; gap: 7px; }
+  .summary-lines div { display: flex; gap: 10px; font-family: var(--sans); font-size: 13.5px; }
+  .summary-lines b { min-width: 130px; color: var(--quiet); text-transform: uppercase; font-size: 11px; letter-spacing: .08em; }
 
   /* ── Main ── */
   main { min-width: 0; display: flex; flex-direction: column; }
@@ -192,7 +267,7 @@
       <div class="star" aria-hidden="true">✦</div>
       <div>
         <h1>Vesper</h1>
-        <p>Claude Opus 5.6 agent</p>
+        <p>Vesper 2.0 · Claude Opus 5.6</p>
       </div>
     </div>
     <nav id="nav" aria-label="Vesper workspaces">
@@ -228,6 +303,9 @@
         <div>Tokens <b id="side-tokens">0</b></div>
         <div>Est. cost <b id="side-cost">$0.0000</b></div>
         <div>Effort <b id="side-effort">—</b></div>
+        <div>Latency <b id="side-latency">—</b></div>
+        <div>Remaining <b id="side-remaining">—</b></div>
+        <div>Session cost <b id="side-session-cost">$0.0000</b></div>
       </div>
     </div>
     <p class="side-foot">
@@ -243,6 +321,10 @@
         <p id="view-sub">Prompt Vesper, preview the prompts, follow up in one session.</p>
       </div>
       <div class="spacer">
+        <span class="status-pill" id="status-pill" role="status"><span class="dot"></span><span id="status-text">Ready</span></span>
+        <button class="ghost" id="cmdk-btn" type="button">⌘K <span class="kbd">Palette</span></button>
+        <button class="ghost" id="export-btn" type="button">Export history</button>
+        <button class="ghost" id="theme-btn" type="button">☀ Light</button>
         <button class="ghost" id="top-new" type="button">New session</button>
         <button class="ghost" id="top-copy" type="button">Copy answer</button>
       </div>
@@ -290,12 +372,23 @@
               <input type="number" id="max-turns" value="10" min="1" max="100">
             </div>
           </div>
+          <div>
+            <h3 class="section">Presets</h3>
+            <div class="preset-row">
+              <button class="preset" data-preset="quick" type="button">Quick<small>target · medium · 8K</small></button>
+              <button class="preset" data-preset="deep" type="button">Deep<small>coding · high · 64K</small></button>
+              <button class="preset" data-preset="high_end" type="button">High end<small>xhigh · 128K · 25 turns</small></button>
+            </div>
+          </div>
           <label class="check"><input type="checkbox" id="structured"> Structured JSON response</label>
+          <label class="check"><input type="checkbox" id="verify"> Verify before answering <span class="hint">(evidence required)</span></label>
           <div class="actions">
             <button class="primary" id="send" type="button">Send to Vesper</button>
+            <button class="danger" id="stop" type="button" hidden>■ Stop</button>
             <button class="ghost" id="preview" type="button">Preview prompts</button>
           </div>
-          <p class="hint">Ctrl/⌘+Enter sends · changing role, effort, or limits starts a fresh session</p>
+          <p class="hint">Ctrl/⌘+Enter sends · <span class="kbd">⌘K</span> palette · <span class="kbd">/</span> focus · changing role, effort, or limits starts a fresh session</p>
+          <p class="hint" id="task-estimate">Estimated input: ~0 tokens</p>
           <div>
             <h3 class="section">Example prompts</h3>
             <div class="chips" id="examples"></div>
@@ -317,9 +410,15 @@
           <div class="thread" id="thread">
             <div class="empty" id="empty">
               <div class="big">✦ Good evening.</div>
-              <p>I'm Vesper, running on Claude Opus 5.6. Write a prompt on the left,
-              hit <b>Preview prompts</b> to see exactly what I'd receive, then
-              <b>Send to Vesper</b>. Follow-ups keep the whole conversation.</p>
+              <p>I'm Vesper 2.0, running on Claude Opus 5.6. Pick a starting point,
+              preview exactly what I'd receive, then send — follow-ups keep the
+              whole conversation, with usage, latency, and verification built in.</p>
+              <div class="suggestion-grid">
+                <button class="suggestion" type="button" data-suggestion="What is 6 × 7? Answer in &lt;answer&gt; tags."><b>Quick answer</b>Arithmetic with an answer tag.</button>
+                <button class="suggestion" type="button" data-suggestion="Explain adaptive thinking in three bullet points."><b>Explain</b>Adaptive thinking, briefly.</button>
+                <button class="suggestion" type="button" data-suggestion="Write a Python function that reverses a linked list, with a docstring."><b>Code</b>Linked-list reversal.</button>
+                <button class="suggestion" type="button" data-suggestion="Plan a high-end, end-to-end fix for a failing test. Include verification steps."><b>High end</b>Plan, verify, and prove it.</button>
+              </div>
             </div>
           </div>
           <div class="inspector">
@@ -328,6 +427,8 @@
               <button class="tab" data-tab="json" type="button">Raw JSON</button>
               <button class="tab" data-tab="history" type="button">History</button>
               <button class="tab" data-tab="preview" type="button">Prompt preview</button>
+              <button class="tab" data-tab="profile" type="button">Profile</button>
+              <button class="tab" data-tab="summary" type="button">Summary</button>
             </div>
             <div class="panel" id="panel"><div class="head"><b>Answer</b></div><span style="color:var(--quiet)">Send a prompt to see the answer here.</span></div>
           </div>
@@ -515,6 +616,12 @@
       </div>
     </section>
   </main>
+</div>
+<div class="palette-backdrop" id="palette" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <input type="text" id="palette-input" placeholder="Type a command — send, export, high-end, go to…">
+    <div class="palette-list" id="palette-list"></div>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 <script src="/app.js"></script>

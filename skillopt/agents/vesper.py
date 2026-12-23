@@ -38,8 +38,10 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -77,6 +79,7 @@ __all__ = [
     "Opus56AgentError",
     "Opus56AgentParseError",
     "create_opus_5_6_agent",
+    "extract_answer",
     "extract_answer_tag",
     "extract_json",
     "main",
@@ -128,40 +131,73 @@ class VesperParseError(VesperError):
 
 
 def extract_answer_tag(text: str) -> str | None:
-    """Return the contents of the first ``<answer>...</answer>`` block."""
-    match = re.search(r"<answer>\s*(.*?)\s*</answer>", text or "", re.DOTALL)
+    """Return the contents of the first ``<answer>...</answer>`` block.
+
+    Case-insensitive and tolerant of attributes (``<answer id="1">``) and
+    surrounding thinking/prose, so a model that answers in free text
+    with one tagged result still yields the concise answer.
+    """
+    match = re.search(
+        r"<answer(?:\s[^>]*)?>\s*(.*?)\s*</answer\s*>", text or "", re.DOTALL | re.IGNORECASE
+    )
     return match.group(1).strip() if match else None
 
 
 def extract_json(text: str) -> Any:
     """Extract a JSON value from a model response.
 
-    Tolerates Markdown code fences and leading non-JSON text (for
-    example a thinking summary emitted before the answer). Raises
-    :class:`VesperParseError` when no JSON value can be found.
+    Tolerates Markdown code fences, leading thinking text, and trailing
+    prose. Every fenced block is tried before falling back to a
+    ``JSONDecoder.raw_decode`` scan for the first parseable object or
+    array, so a second fence or a summary before the payload no longer
+    defeats parsing. Raises :class:`VesperParseError` when no JSON value
+    can be found.
     """
     payload = (text or "").strip()
     if not payload:
         raise VesperParseError("Model returned an empty response.")
-    fence = re.search(r"```(?:json)?\s*\n(.*?)```", payload, re.DOTALL)
-    if fence:
-        payload = fence.group(1).strip()
     try:
         return json.loads(payload)
     except json.JSONDecodeError:
         pass
-    start, end = payload.find("{"), payload.rfind("}")
-    if start == -1 or end <= start:
-        start, end = payload.find("["), payload.rfind("]")
-    if start != -1 and end > start:
+    for fence in re.finditer(r"```(?:json)?\s*\n(.*?)```", payload, re.DOTALL | re.IGNORECASE):
         try:
-            return json.loads(payload[start : end + 1])
+            return json.loads(fence.group(1).strip())
         except json.JSONDecodeError:
-            pass
+            continue
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(payload):
+        if char not in "{[":
+            continue
+        try:
+            value, _end = decoder.raw_decode(payload[index:])
+        except json.JSONDecodeError:
+            continue
+        return value
     raise VesperParseError(
         "Model response did not contain parseable JSON. "
         f"First 200 chars: {payload[:200]!r}"
     )
+
+
+def extract_answer(text: str, *, structured: bool = False) -> str | None:
+    """Best-effort final answer from a raw model response.
+
+    Structured responses use the ``answer`` / ``final_answer`` field of
+    the first parseable JSON value; otherwise an ``<answer>`` tag wins;
+    otherwise the caller should keep the raw text.
+    """
+    if structured:
+        try:
+            parsed = extract_json(text)
+        except VesperParseError:
+            return extract_answer_tag(text)
+        if isinstance(parsed, dict):
+            raw = parsed.get("answer", parsed.get("final_answer"))
+            if raw is not None:
+                return str(raw)
+        return None
+    return extract_answer_tag(text)
 
 
 @dataclass
@@ -181,6 +217,16 @@ class AgentResult:
     """Deep copy of the conversation history after this turn."""
     free: bool = False
     """True when produced by the zero-cost local engine (cost is $0.00)."""
+    stage: str = "target"
+    """The role/stage this turn ran as (``target``, ``coding``, …)."""
+    elapsed_ms: float = 0.0
+    """Wall-clock time spent in the transport for this turn, in ms."""
+    verified: bool = False
+    """True when the turn asked the model to self-verify before answering."""
+    session_usage: dict[str, int] = field(default_factory=dict)
+    """Cumulative token usage for the whole conversation after this turn."""
+    session_cost_usd: float = 0.0
+    """Cumulative estimated cost for the whole conversation after this turn."""
 
     @property
     def prompt_tokens(self) -> int:
@@ -189,6 +235,14 @@ class AgentResult:
     @property
     def completion_tokens(self) -> int:
         return int(self.usage.get("completion_tokens", 0) or 0)
+
+    @property
+    def total_prompt_tokens(self) -> int:
+        return int(self.session_usage.get("prompt_tokens", 0) or 0)
+
+    @property
+    def total_completion_tokens(self) -> int:
+        return int(self.session_usage.get("completion_tokens", 0) or 0)
 
     @property
     def estimated_cost_usd(self) -> float:
@@ -206,6 +260,11 @@ class AgentResult:
             "effort": self.effort,
             "turn": self.turn,
             "free": self.free,
+            "stage": self.stage,
+            "elapsed_ms": self.elapsed_ms,
+            "verified": self.verified,
+            "session_usage": dict(self.session_usage),
+            "session_cost_usd": self.session_cost_usd,
             "history": copy.deepcopy(self.history),
         }
 
@@ -323,6 +382,8 @@ class Vesper:
             self._history = []
             self._skill = _load_skill(skill)
             self._system_prompt = self._build_system_prompt(self._skill)
+            self._session_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            self._last_elapsed_ms = 0.0
             return
         self.free_local = False
         if not is_opus_5_6(model):
@@ -350,6 +411,8 @@ class Vesper:
         self._history: list[dict[str, str]] = []
         self._skill = _load_skill(skill)
         self._system_prompt = self._build_system_prompt(self._skill)
+        self._session_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        self._last_elapsed_ms = 0.0
 
     # ── Construction helpers ─────────────────────────────────────────────
 
@@ -425,6 +488,99 @@ class Vesper:
         return self._skill
 
     @property
+    def role(self) -> str:
+        """The role this agent was built for (its usage-accounting stage)."""
+        return self.stage
+
+    @property
+    def remaining_turns(self) -> int:
+        return max(0, self.max_turns - self.turns_used)
+
+    @property
+    def session_usage(self) -> dict[str, int]:
+        """Cumulative token usage for this conversation (a copy)."""
+        return dict(self._session_usage)
+
+    @property
+    def session_cost_usd(self) -> float:
+        if self.free_local:
+            return 0.0
+        return estimate_cost_usd(
+            self._session_usage.get("prompt_tokens", 0),
+            self._session_usage.get("completion_tokens", 0),
+        )
+
+    @property
+    def last_elapsed_ms(self) -> float:
+        return self._last_elapsed_ms
+
+    def profile(self) -> dict[str, Any]:
+        """A JSON-serialisable snapshot of this agent's configuration and
+        live session state, for UIs and run metadata."""
+        return {
+            "agent": AGENT_NAME,
+            "agent_slug": AGENT_SLUG,
+            "model": self.model,
+            "effort": self.effort,
+            "role": self.stage,
+            "stage": self.stage,
+            "free": self.free_local,
+            "max_output_tokens": self.max_output_tokens,
+            "max_turns": self.max_turns,
+            "turns_used": self.turns_used,
+            "remaining_turns": self.remaining_turns,
+            "usage": dict(self._session_usage),
+            "session_cost_usd": self.session_cost_usd,
+            "last_elapsed_ms": self._last_elapsed_ms,
+            "system_prompt_chars": len(self._system_prompt),
+            "system_prompt_sha256": hashlib.sha256(
+                self._system_prompt.encode("utf-8")
+            ).hexdigest()[:12],
+            "skill_chars": len(self._skill),
+        }
+
+    def session_summary(self) -> dict[str, Any]:
+        """Local-only summary of the conversation (no model call).
+
+        Useful for a session rail or an export: what was asked first,
+        what was last answered, and what it cost so far. History itself
+        stays verbatim and is never compacted into the model.
+        """
+        first_task = ""
+        last_answer = ""
+        for entry in self._history:
+            if entry.get("role") == "user" and not first_task:
+                content = entry.get("content", "")
+                # First turns are stored as a built prompt; show the task.
+                if "## Task\n" in content:
+                    content = content.split("## Task\n", 1)[1].strip()
+                first_task = content
+            if entry.get("role") == "assistant":
+                last_answer = extract_answer_tag(entry.get("content", "")) or entry.get(
+                    "content", ""
+                )
+        return {
+            "model": self.model,
+            "effort": self.effort,
+            "role": self.stage,
+            "free": self.free_local,
+            "turns": self.turns_used,
+            "remaining_turns": self.remaining_turns,
+            "usage": dict(self._session_usage),
+            "session_cost_usd": self.session_cost_usd,
+            "first_task": first_task,
+            "last_answer": last_answer,
+        }
+
+    def export_history(self) -> dict[str, Any]:
+        """JSON-serialisable export of profile + full verbatim history."""
+        return {
+            "profile": self.profile(),
+            "summary": self.session_summary(),
+            "history": self.history,
+        }
+
+    @property
     def history(self) -> list[dict[str, str]]:
         """A deep copy of the conversation history; safe to mutate."""
         return copy.deepcopy(self._history)
@@ -447,15 +603,27 @@ class Vesper:
         self._system_prompt = self._build_system_prompt(self._skill)
 
     def reset(self) -> None:
-        """Clear history. The frozen system prompt and skill are kept."""
+        """Clear history and session accounting. The frozen system
+        prompt and skill are kept."""
         self._history.clear()
+        self._session_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        self._last_elapsed_ms = 0.0
 
     # ── Running ───────────────────────────────────────────────────────────
 
     def run(
-        self, task: str, *, context: str = "", structured: bool = False
+        self,
+        task: str,
+        *,
+        context: str = "",
+        structured: bool = False,
+        verify: bool = False,
     ) -> AgentResult:
-        """Start a conversation with *task* and return the first turn."""
+        """Start a conversation with *task* and return the first turn.
+
+        With ``verify=True`` the model is asked to self-check its work
+        against the task and cite concrete evidence before answering.
+        """
         if self._history:
             raise VesperError(
                 "run() starts a new conversation. Use follow_up() to "
@@ -463,19 +631,27 @@ class Vesper:
             )
         if not str(task).strip():
             raise VesperError("Refusing to send an empty task to the model.")
-        return self._call(self.build_user_prompt(task, context=context), structured=structured)
+        return self._call(
+            self.build_user_prompt(task, context=context),
+            structured=structured,
+            verify=verify,
+        )
 
-    def follow_up(self, message: str, *, structured: bool = False) -> AgentResult:
+    def follow_up(
+        self, message: str, *, structured: bool = False, verify: bool = False
+    ) -> AgentResult:
         """Continue the conversation with a new user message."""
         if not self._history:
             raise VesperError("follow_up() requires run() first.")
-        return self._call(message.strip(), structured=structured)
+        return self._call(message.strip(), structured=structured, verify=verify)
 
     def answer(self, task: str, *, context: str = "") -> str:
         """Convenience: run *task* and return the final text."""
         return self.run(task, context=context).text
 
-    def _call(self, user_text: str, *, structured: bool = False) -> AgentResult:
+    def _call(
+        self, user_text: str, *, structured: bool = False, verify: bool = False
+    ) -> AgentResult:
         if self.turns_used >= self.max_turns:
             raise VesperError(
                 f"Agent reached its turn limit ({self.max_turns} turns). "
@@ -489,13 +665,22 @@ class Vesper:
         messages = [{"role": "system", "content": self._system_prompt}]
         messages.extend(copy.deepcopy(self._history))
         messages.append({"role": "user", "content": user_text})
-        if structured:
-            messages[-1] = {
-                "role": "user",
-                "content": user_text
-                + "\n\nRespond with a single JSON object only (no prose, "
-                "no code fences). Include an \"answer\" field.",
-            }
+        if structured or verify:
+            suffix = ""
+            if structured:
+                suffix += (
+                    "\n\nRespond with a single JSON object only (no prose, "
+                    "no code fences). Include an \"answer\" field."
+                )
+            if verify:
+                suffix += (
+                    "\n\nVerification required: before answering, check your "
+                    "work against the task and cite concrete evidence "
+                    "(a calculation, a test result, or re-inspected output). "
+                    "If anything is uncertain, say so instead of guessing."
+                )
+            messages[-1] = {"role": "user", "content": user_text + suffix}
+        started = time.perf_counter()
         try:
             text, usage = transport(
                 model=self.model,
@@ -512,27 +697,39 @@ class Vesper:
             raise VesperError(
                 f"Opus 5.6 transport failed for model {self.model!r}: {exc}"
             ) from exc
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
         text = str(text or "")
         if not text.strip():
             raise VesperError("Opus 5.6 transport returned an empty response.")
+        # Parse before recording: a malformed structured response is not a
+        # completed turn, so the caller can retry the same message.
+        answer = extract_answer(text, structured=structured)
+        if structured and answer is None:
+            # extract_answer returns None for non-dict JSON too; require an
+            # explicit answer field for structured turns.
+            raise VesperParseError(
+                "Structured response did not include an \"answer\" field."
+            )
         self._history.append({"role": "user", "content": user_text})
         self._history.append({"role": "assistant", "content": text})
-        answer: str | None = extract_answer_tag(text)
-        if structured:
-            parsed = extract_json(text)
-            if isinstance(parsed, dict):
-                raw = parsed.get("answer", parsed.get("final_answer"))
-                if raw is not None:
-                    answer = str(raw)
+        usage = dict(usage or {})
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            self._session_usage[key] += int(usage.get(key, 0) or 0)
+        self._last_elapsed_ms = elapsed_ms
         return AgentResult(
             text=text,
             answer=answer,
-            usage=dict(usage or {}),
+            usage=usage,
             model=self.model,
             effort=self.effort,
             turn=self.turns_used,
             history=self.history,
             free=self.free_local,
+            stage=self.stage,
+            elapsed_ms=elapsed_ms,
+            verified=verify,
+            session_usage=dict(self._session_usage),
+            session_cost_usd=self.session_cost_usd,
         )
 
     @property
@@ -614,6 +811,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="Turn limit (role default when omitted).",
     )
     parser.add_argument("--structured", action="store_true", help="Require a JSON object response.")
+    parser.add_argument("--verify", action="store_true", help="Ask the model to self-verify with evidence before answering.")
     parser.add_argument("--dry-run", action="store_true", help="Print the built prompts and exit.")
     parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
     return parser.parse_args(argv)
@@ -643,7 +841,7 @@ def main(argv: list[str] | None = None) -> int:
         print("=== USER PROMPT ===")
         print(agent.build_user_prompt(args.task, context=args.context))
         return 0
-    result = agent.run(args.task, context=args.context, structured=args.structured)
+    result = agent.run(args.task, context=args.context, structured=args.structured, verify=args.verify)
     if args.json:
         print(json.dumps(result.to_dict(), indent=2))
     else:

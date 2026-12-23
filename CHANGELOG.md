@@ -7,6 +7,11 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Vesper 2.0**: session profile/summary/export, verification mode,
+  robust JSON/answer parsing, latency and cumulative-cost accounting,
+  percentage and square-root answers in free mode, and a UI/UX update
+  (command palette, presets, theme, stop button, per-message actions,
+  Markdown rendering, persisted settings, history export).
 - **Opus 5.6 high-end profile**: `high_end_preset()` in `skillopt.model.opus_5_6` plus `Vesper.for_high_end()` / `create_vesper("high_end")` — `xhigh` effort, 128K output ceiling, 25 turns, adaptive thinking, no manual thinking budget. Exposed as the `--high-end` / `--role high_end` CLI flag (dry-run prints the resolved settings) and as a role in all web apps. A scripted-transport test runs a structured first turn and a verbatim-history follow-up at the high-end settings.
 - **Vesper App** (`python -m vesper_app`): one unified web app merging chat, the Prompt Studio, and the creative studio (3D, video editor, prompt-to-video) behind a single shell, session store, and serving mode, with a redesigned sidebar UI. The standalone `vesper_web`, `vesper_prompt`, and `vesper_studio` servers remain available.
 - **Vesper Studio** (`python -m vesper_studio`): a local, $0.00 creative workspace with a dependency-free 3D scene builder (software renderer, orbit, flat shading), a browser video editor (trim, text overlay, filters, speed, WebM export via MediaRecorder), and a prompt-to-video generator driven by a local scene planner.

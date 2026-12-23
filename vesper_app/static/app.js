@@ -62,8 +62,44 @@ try {
 const thread = $("thread"), taskEl = $("task"), contextEl = $("context");
 let sessionId = localStorage.getItem("vesper.session") || "";
 let busy = false;
+let abortController = null;
 let lastResult = null, lastPreview = null, lastHistory = null;
+let lastProfile = null, lastSummary = null;
 let activeTab = "answer";
+
+function setStatus(state, text) {
+  const pill = $("status-pill");
+  pill.className = "status-pill" + (state ? " " + state : "");
+  $("status-text").textContent = text;
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem("vesper.settings", JSON.stringify({
+      role: $("role").value, effort: $("effort").value,
+      max_output_tokens: $("max-output").value, max_turns: $("max-turns").value,
+      structured: $("structured").checked, verify: $("verify").checked,
+    }));
+  } catch (_) {}
+}
+
+function restoreSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("vesper.settings") || "null");
+    if (!saved) return;
+    if (saved.role) $("role").value = saved.role;
+    if (saved.effort !== undefined) $("effort").value = saved.effort;
+    if (saved.max_output_tokens) $("max-output").value = saved.max_output_tokens;
+    if (saved.max_turns) $("max-turns").value = saved.max_turns;
+    $("structured").checked = !!saved.structured;
+    $("verify").checked = !!saved.verify;
+  } catch (_) {}
+}
+
+function updateEstimate() {
+  const chars = taskEl.value.length + contextEl.value.length;
+  $("task-estimate").textContent = `Estimated input: ~${Math.max(1, Math.round(chars / 4))} tokens · ${chars.toLocaleString()} chars`;
+}
 
 const EXAMPLES = [
   ["Arithmetic", "What is 6 × 7? Answer in <answer> tags."],
@@ -74,11 +110,12 @@ const EXAMPLES = [
   ["Text tool", "How many words are in 'the quick brown fox jumps over the lazy dog'?"],
 ];
 
-async function api(path, body) {
+async function api(path, body, options = {}) {
   const res = await fetch(path, {
     method: body ? "POST" : "GET",
     headers: { "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
+    signal: options.signal,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
@@ -94,10 +131,67 @@ function collect() {
     max_output_tokens: Number($("max-output").value) || 32768,
     max_turns: Number($("max-turns").value) || 10,
     structured: $("structured").checked,
+    verify: $("verify").checked,
   };
 }
 
-function addMessage(who, text, meta) {
+
+/* Safe Markdown-lite: builds DOM nodes only, never innerHTML from raw text. */
+function appendInline(parent, text) {
+  const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) parent.append(document.createTextNode(text.slice(last, match.index)));
+    const token = match[0];
+    if (token.startsWith("**")) {
+      const b = document.createElement("strong"); b.textContent = token.slice(2, -2); parent.append(b);
+    } else if (token.startsWith("`")) {
+      const c = document.createElement("code"); c.textContent = token.slice(1, -1); parent.append(c);
+    } else {
+      const em = document.createElement("em"); em.textContent = token.slice(1, -1); parent.append(em);
+    }
+    last = match.index + token.length;
+  }
+  if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+}
+
+function renderMarkdown(container, text) {
+  const parts = String(text || "").split(/(```[\s\S]*?```)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith("```")) {
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = part.replace(/^```[^\n]*\n?/, "").replace(/```$/, "");
+      pre.append(code); container.append(pre);
+      continue;
+    }
+    const lines = part.split("\n");
+    let listEl = null;
+    for (const line of lines) {
+      const heading = line.match(/^(#{1,4})\s+(.*)$/);
+      const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+      const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (heading) {
+        if (listEl) { container.append(listEl); listEl = null; }
+        const h = document.createElement("h" + Math.min(4, heading[1].length + 2));
+        appendInline(h, heading[2]); container.append(h);
+      } else if (bullet || numbered) {
+        if (!listEl) listEl = document.createElement(bullet ? "ul" : "ol");
+        const li = document.createElement("li");
+        appendInline(li, (bullet || numbered)[1]); listEl.append(li);
+      } else if (line.trim() === "") {
+        if (listEl) { container.append(listEl); listEl = null; }
+      } else {
+        if (listEl) { container.append(listEl); listEl = null; }
+        const para = document.createElement("p"); appendInline(para, line); container.append(para);
+      }
+    }
+    if (listEl) container.append(listEl);
+  }
+}
+
+function addMessage(who, text, meta, actions) {
   $("empty")?.remove();
   const wrap = document.createElement("div");
   wrap.className = "msg " + who;
@@ -106,12 +200,24 @@ function addMessage(who, text, meta) {
   whoEl.textContent = who === "user" ? "You" : "✦ Vesper";
   const bubble = document.createElement("div");
   bubble.className = "bubble";
-  bubble.textContent = text;
+  if (who === "agent") renderMarkdown(bubble, text);
+  else bubble.textContent = text;
   wrap.append(whoEl, bubble);
   if (meta) {
     const m = document.createElement("div");
     m.className = "meta"; m.textContent = meta;
     wrap.append(m);
+  }
+  if (actions && actions.length) {
+    const bar = document.createElement("div");
+    bar.className = "msg-actions";
+    for (const [label, fn] of actions) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = label;
+      b.addEventListener("click", fn);
+      bar.append(b);
+    }
+    wrap.append(bar);
   }
   thread.append(wrap);
   thread.scrollTop = thread.scrollHeight;
@@ -120,7 +226,7 @@ function addMessage(who, text, meta) {
 
 function renderPanel() {
   const panel = $("panel");
-  const heads = { answer: "Answer", json: "Raw JSON", history: "History", preview: "Prompt preview" };
+  const heads = { answer: "Answer", json: "Raw JSON", history: "History", preview: "Prompt preview", profile: "Agent profile", summary: "Session summary" };
   let body = "";
   if (activeTab === "answer") {
     body = lastResult
@@ -134,6 +240,10 @@ function renderPanel() {
     body = lastPreview
       ? `=== SYSTEM PROMPT ===\n${lastPreview.system_prompt}\n\n=== USER PROMPT ===\n${lastPreview.user_prompt}`
       : "Hit Preview prompts to see the exact system/user prompts.";
+  } else if (activeTab === "profile") {
+    body = lastProfile ? JSON.stringify(lastProfile, null, 2) : "Send a prompt to load the agent profile.";
+  } else if (activeTab === "summary") {
+    body = lastSummary ? JSON.stringify(lastSummary, null, 2) : "Send a prompt to load the session summary.";
   }
   panel.innerHTML = "";
   const head = document.createElement("div");
@@ -158,9 +268,17 @@ async function refreshHistory() {
   if (!sessionId) { lastHistory = null; return; }
   try {
     const res = await fetch(`/api/history?session_id=${encodeURIComponent(sessionId)}`);
-    if (res.ok) lastHistory = await res.json();
+    if (res.ok) {
+      lastHistory = await res.json();
+      lastProfile = lastHistory.profile || lastProfile;
+      lastSummary = lastHistory.summary || lastSummary;
+      if (lastSummary) {
+        $("side-remaining").textContent = lastSummary.remaining_turns ?? "—";
+        $("side-session-cost").textContent = "$" + (lastSummary.session_cost_usd ?? 0).toFixed(4);
+      }
+    }
   } catch (_) { /* history is best-effort */ }
-  if (activeTab === "history") renderPanel();
+  if (["history", "profile", "summary"].includes(activeTab)) renderPanel();
 }
 
 async function send() {
@@ -168,32 +286,59 @@ async function send() {
   if (!payload.task) { toast("Write a prompt first."); taskEl.focus(); return; }
   if (busy) return;
   busy = true;
+  setStatus("busy", "Thinking…");
   const sendBtn = $("send"); sendBtn.disabled = true;
-  addMessage("user", payload.task);
+  $("stop").hidden = false;
+  abortController = new AbortController();
+  const startedAt = performance.now();
+  const timer = setInterval(() => {
+    const secs = ((performance.now() - startedAt) / 1000).toFixed(1);
+    const bubble = document.querySelector(".msg.agent:last-of-type .bubble");
+    if (bubble) bubble.textContent = `✦ thinking… ${secs}s`;
+  }, 200);
+  addMessage("user", payload.task, "", [["Resend", () => { taskEl.value = payload.task; taskEl.focus(); }]]);
   const typing = addMessage("agent", "✦ thinking…");
   typing.querySelector(".bubble").classList.add("typing");
   try {
-    const data = await api("/api/prompt", { ...payload, session_id: sessionId || undefined });
+    const data = await api("/api/prompt", { ...payload, session_id: sessionId || undefined }, { signal: abortController.signal });
+    clearInterval(timer);
     sessionId = data.session_id || sessionId;
     localStorage.setItem("vesper.session", sessionId);
     lastResult = data;
     typing.remove();
     addMessage("agent", data.answer || data.text,
-      `${data.model} · effort ${data.effort} · turn ${data.turn} · ${data.usage?.total_tokens ?? 0} tokens · ~$${(data.estimated_cost_usd ?? 0).toFixed(4)}${data.free ? " · free" : ""}${data.demo ? " · demo" : ""}`);
+      `${data.model} · effort ${data.effort} · turn ${data.turn} · ${data.usage?.total_tokens ?? 0} tokens · ~$${(data.estimated_cost_usd ?? 0).toFixed(4)}${data.free ? " · free" : ""}${data.demo ? " · demo" : ""}${data.verified ? " · verified" : ""}`,
+      [["Copy", async () => {
+        try { await navigator.clipboard.writeText(data.answer || data.text); toast("Copied."); }
+        catch (_) { toast("Clipboard unavailable."); }
+      }]]);
     activeTab = "answer";
     document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === "answer"));
     renderPanel();
-    refreshHistory();
+    await refreshHistory();
     $("side-turns").textContent = data.turn;
-    $("side-tokens").textContent = data.usage?.total_tokens ?? 0;
+    $("side-tokens").textContent = data.session_usage?.total_tokens ?? data.usage?.total_tokens ?? 0;
     $("side-cost").textContent = "$" + (data.estimated_cost_usd ?? 0).toFixed(4);
+    $("side-session-cost").textContent = "$" + (data.session_cost_usd ?? 0).toFixed(4);
     $("side-effort").textContent = data.effort;
+    $("side-latency").textContent = data.elapsed_ms ? `${Math.round(data.elapsed_ms)} ms` : "—";
+    if (lastSummary) $("side-remaining").textContent = lastSummary.remaining_turns ?? "—";
+    setStatus("", "Ready");
+    taskEl.value = ""; updateEstimate();
   } catch (err) {
+    clearInterval(timer);
     typing.remove();
-    const errEl = addMessage("agent", "⚠ " + err.message);
-    errEl.classList.add("error");
+    if (err.name === "AbortError") {
+      setStatus("", "Ready");
+      toast("Stopped.");
+    } else {
+      setStatus("error", "Error");
+      const errEl = addMessage("agent", "⚠ " + err.message);
+      errEl.classList.add("error");
+    }
   } finally {
-    busy = false; sendBtn.disabled = false; taskEl.focus();
+    busy = false; sendBtn.disabled = false; $("stop").hidden = true;
+    abortController = null; taskEl.focus();
   }
 }
 
@@ -215,6 +360,7 @@ async function resetSession() {
     try { await api("/api/reset", { session_id: sessionId }); } catch (_) {}
   }
   sessionId = "";
+  lastProfile = null; lastSummary = null;
   localStorage.removeItem("vesper.session");
   lastResult = null; lastPreview = null; lastHistory = null;
   thread.innerHTML = `<div class="empty" id="empty"><div class="big">✦ Fresh session.</div>
@@ -224,6 +370,10 @@ async function resetSession() {
   $("side-tokens").textContent = "0";
   $("side-cost").textContent = "$0.0000";
   $("side-effort").textContent = "—";
+  $("side-latency").textContent = "—";
+  $("side-remaining").textContent = "—";
+  $("side-session-cost").textContent = "$0.0000";
+  setStatus("", "Ready");
 }
 
 taskEl.addEventListener("keydown", (event) => {
@@ -232,8 +382,36 @@ taskEl.addEventListener("keydown", (event) => {
     send();
   }
 });
-taskEl.addEventListener("input", () => { $("task-count").textContent = taskEl.value.length; });
-contextEl.addEventListener("input", () => { $("context-count").textContent = contextEl.value.length; });
+taskEl.addEventListener("input", () => { $("task-count").textContent = taskEl.value.length; updateEstimate(); });
+contextEl.addEventListener("input", () => { $("context-count").textContent = contextEl.value.length; updateEstimate(); });
+["role", "effort", "max-output", "max-turns", "structured", "verify"].forEach((id) => {
+  $(id).addEventListener("change", saveSettings);
+});
+
+const PRESETS = {
+  quick: { role: "target", effort: "medium", max_output_tokens: 8192, max_turns: 5 },
+  deep: { role: "coding", effort: "high", max_output_tokens: 64000, max_turns: 15 },
+  high_end: { role: "high_end", effort: "xhigh", max_output_tokens: 128000, max_turns: 25 },
+};
+document.querySelectorAll("[data-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const preset = PRESETS[btn.dataset.preset];
+    $("role").value = preset.role;
+    $("effort").value = preset.effort;
+    $("max-output").value = preset.max_output_tokens;
+    $("max-turns").value = preset.max_turns;
+    saveSettings();
+    document.querySelectorAll("[data-preset]").forEach((b) => b.classList.toggle("active", b === btn));
+    toast(`${btn.textContent.trim().split("\n")[0]} preset — send to start a fresh session.`);
+  });
+});
+document.querySelectorAll("[data-suggestion]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    taskEl.value = btn.dataset.suggestion;
+    updateEstimate();
+    taskEl.focus();
+  });
+});
 
 for (const [label, prompt] of EXAMPLES) {
   const chip = document.createElement("button");
@@ -285,6 +463,8 @@ $("save-btn").addEventListener("click", () => {
 renderSaved();
 
 async function init() {
+  restoreSettings();
+  updateEstimate();
   try {
     const health = await api("/api/health");
     const badge = $("mode-badge");
@@ -318,6 +498,102 @@ $("top-copy").addEventListener("click", async () => {
   if (!text) { toast("No answer to copy yet."); return; }
   try { await navigator.clipboard.writeText(text); toast("Answer copied."); }
   catch (_) { toast("Clipboard unavailable in this browser."); }
+});
+
+$("stop").addEventListener("click", () => { if (abortController) abortController.abort(); });
+
+async function exportHistory() {
+  if (!sessionId) { toast("No session to export yet."); return; }
+  try {
+    const data = await api(`/api/profile?session_id=${encodeURIComponent(sessionId)}`);
+    downloadBlob(
+      new Blob([JSON.stringify(data.export || data, null, 2)], { type: "application/json" }),
+      `vesper-session-${sessionId.slice(0, 8)}.json`,
+    );
+    toast("Session exported.");
+  } catch (err) { toast(err.message); }
+}
+$("export-btn").addEventListener("click", exportHistory);
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("theme-btn").textContent = theme === "light" ? "☾ Dark" : "☀ Light";
+  try { localStorage.setItem("vesper.theme", theme); } catch (_) {}
+}
+$("theme-btn").addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+});
+try { applyTheme(localStorage.getItem("vesper.theme") || "dark"); } catch (_) { applyTheme("dark"); }
+
+/* Command palette (⌘K / Ctrl+K). */
+const COMMANDS = [
+  { label: "Send prompt", hint: "Ctrl+Enter", run: () => send() },
+  { label: "Preview prompts", hint: "", run: () => $("preview").click() },
+  { label: "New session", hint: "", run: () => resetSession() },
+  { label: "Copy answer", hint: "", run: () => $("top-copy").click() },
+  { label: "Export history", hint: "", run: () => exportHistory() },
+  { label: "Apply Quick preset", hint: "", run: () => document.querySelector('[data-preset="quick"]')?.click() },
+  { label: "Apply Deep preset", hint: "", run: () => document.querySelector('[data-preset="deep"]')?.click() },
+  { label: "Apply High-end preset", hint: "xhigh", run: () => document.querySelector('[data-preset="high_end"]')?.click() },
+  { label: "Toggle verification", hint: "", run: () => { $("verify").checked = !$("verify").checked; saveSettings(); toast($("verify").checked ? "Verification on." : "Verification off."); } },
+  { label: "Toggle structured JSON", hint: "", run: () => { $("structured").checked = !$("structured").checked; saveSettings(); } },
+  { label: "Toggle theme", hint: "", run: () => $("theme-btn").click() },
+  { label: "Go to Chat & Prompt", hint: "Alt+1", run: () => document.querySelector('#nav button[data-view="chat"]')?.click() },
+  { label: "Go to 3D Studio", hint: "Alt+2", run: () => document.querySelector('#nav button[data-view="3d"]')?.click() },
+  { label: "Go to Video Editor", hint: "Alt+3", run: () => document.querySelector('#nav button[data-view="editor"]')?.click() },
+  { label: "Go to Prompt to Video", hint: "Alt+4", run: () => document.querySelector('#nav button[data-view="generate"]')?.click() },
+];
+let paletteIndex = 0;
+function renderPalette(filter = "") {
+  const list = $("palette-list");
+  list.innerHTML = "";
+  const matches = COMMANDS.filter((c) => c.label.toLowerCase().includes(filter.toLowerCase()));
+  paletteIndex = Math.min(paletteIndex, Math.max(0, matches.length - 1));
+  matches.forEach((cmd, index) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "palette-item" + (index === paletteIndex ? " active" : "");
+    item.innerHTML = "";
+    item.append(document.createTextNode(cmd.label));
+    if (cmd.hint) {
+      const hint = document.createElement("small"); hint.textContent = cmd.hint; item.append(hint);
+    }
+    item.addEventListener("click", () => { closePalette(); cmd.run(); });
+    list.append(item);
+  });
+  return matches;
+}
+function openPalette() {
+  $("palette").hidden = false;
+  $("palette-input").value = "";
+  paletteIndex = 0;
+  renderPalette();
+  $("palette-input").focus();
+}
+function closePalette() { $("palette").hidden = true; }
+$("cmdk-btn").addEventListener("click", openPalette);
+$("palette").addEventListener("click", (event) => { if (event.target === $("palette")) closePalette(); });
+$("palette-input").addEventListener("input", (event) => { paletteIndex = 0; renderPalette(event.target.value); });
+$("palette-input").addEventListener("keydown", (event) => {
+  const matches = renderPalette($("palette-input").value);
+  if (event.key === "ArrowDown") { event.preventDefault(); paletteIndex = (paletteIndex + 1) % Math.max(1, matches.length); renderPalette($("palette-input").value); }
+  if (event.key === "ArrowUp") { event.preventDefault(); paletteIndex = (paletteIndex - 1 + Math.max(1, matches.length)) % Math.max(1, matches.length); renderPalette($("palette-input").value); }
+  if (event.key === "Enter" && matches[paletteIndex]) { event.preventDefault(); closePalette(); matches[paletteIndex].run(); }
+  if (event.key === "Escape") closePalette();
+});
+
+document.addEventListener("keydown", (event) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault(); openPalette(); return;
+  }
+  if (event.key === "Escape" && !$("palette").hidden) closePalette();
+  if (typing) return;
+  if (event.key === "/") { event.preventDefault(); taskEl.focus(); }
+  if (event.altKey && ["1", "2", "3", "4"].includes(event.key)) {
+    event.preventDefault();
+    document.querySelector(`#nav button[data-view="${["chat", "3d", "editor", "generate"][Number(event.key) - 1]}"]`)?.click();
+  }
 });
 
 /* Vesper Studio — dependency-free 3D renderer, video editor, and

@@ -102,6 +102,30 @@ structured first turn plus a verbatim-history follow-up at these
 settings; a real Claude CLI run still needs `claude` installed and
 logged in.
 
+### Vesper 2.0
+
+The current agent and UI add session observability and verification on
+top of the original guardrails:
+
+- **Session profile & summary** — `agent.profile()`,
+  `agent.session_summary()`, and `agent.export_history()` expose
+  configuration, cumulative usage, cost, latency, and remaining turns
+  without a model call. The web app serves the same data at
+  `GET /api/profile` and `GET /api/history`.
+- **Verification mode** — `run(..., verify=True)` / the Verify toggle
+  asks the model to self-check and cite concrete evidence before
+  answering; history stays clean.
+- **Robust parsing** — `extract_json()` tries every code fence and
+  scans past prose with a JSON decoder, and `extract_answer_tag()`
+  is case/attribute tolerant. A malformed structured response is not
+  recorded as a completed turn.
+- **Session accounting** — every `AgentResult` carries `elapsed_ms`,
+  `session_usage`, and `session_cost_usd`.
+- **UI/UX** — command palette (⌘K), quick/deep/high-end presets,
+  light/dark theme, stop button with live elapsed timer, per-message
+  copy/resend actions, safe Markdown rendering, persisted settings,
+  and history export.
+
 ### One web app: Vesper App
 
 The `vesper_app` package merges chat, the Prompt Studio, and the

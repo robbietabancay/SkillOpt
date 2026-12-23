@@ -269,7 +269,7 @@ def _fmt(value: float | int) -> str:
 
 _FALLBACK = (
     "I'm in free local mode — $0.00, no network, no API key. I can handle:\n"
-    "• arithmetic — “What is 6*7?” or “calculate (3+4)*2”\n"
+    "• arithmetic — “What is 6*7?”, “What is 20% of 150?”, “square root of 144”\n"
     "• conversions — “100 km to miles”, “32 fahrenheit to celsius”\n"
     "• text tools — “How many words in 'hello world'?”, “Reverse 'abc'”\n"
     "• common Python code — linked list, fibonacci, fizzbuzz, factorial, palindrome\n"
@@ -279,12 +279,40 @@ _FALLBACK = (
 )
 
 
+def _percentage(task: str) -> str | None:
+    match = re.search(
+        r"(-?\d+(?:\.\d+)?)\s*%\s*(?:of|from)\s+(-?\d+(?:\.\d+)?)",
+        task,
+        re.IGNORECASE,
+    )
+    if match:
+        result = float(match.group(1)) / 100.0 * float(match.group(2))
+        return f"{match.group(1)}% of {match.group(2)} = {_fmt(result)}"
+    return None
+
+
+def _square_root(task: str) -> str | None:
+    match = re.search(
+        r"square\s*root\s*(?:of\s*)?([-+\d.]+)", task, re.IGNORECASE
+    )
+    if not match:
+        return None
+    try:
+        value = float(match.group(1))
+    except ValueError:
+        return None
+    if value < 0:
+        return "Square roots of negative numbers are not real numbers."
+    result = value ** 0.5
+    return f"√{match.group(1).strip()} = {_fmt(result)}"
+
+
 def _answer(task: str) -> str:
     text = task.strip()
     if re.match(r"(?i)^(hi|hello|hey|good (morning|evening|afternoon))\b", text):
         return "Hello! I'm Vesper in free local mode ($0.00). Try arithmetic, a "
         "conversion, a text tool, or ask about Opus 5.6."
-    for handler in (_convert, _text_tool, _code_template, _knowledge):
+    for handler in (_percentage, _square_root, _convert, _text_tool, _code_template, _knowledge):
         try:
             result = handler(text)
         except Exception:  # noqa: BLE001 - a bad handler must not kill the turn

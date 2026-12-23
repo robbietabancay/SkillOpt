@@ -107,6 +107,33 @@ def test_history_and_reset(app: str) -> None:
     )[0] == 404
 
 
+def test_profile_and_verify_are_exposed(app: str) -> None:
+    status, first = _request(
+        app, "POST", "/api/prompt",
+        {"task": "What is 6*7?", "role": "high_end", "verify": True},
+    )
+    assert status == 200
+    assert first["effort"] == "xhigh" and first["verified"] is True
+    assert first["session_cost_usd"] == 0.0 and first["free"] is True
+    status, profile = _request(
+        app, "GET", "/api/profile?session_id=" + urllib.parse.quote(first["session_id"])
+    )
+    assert status == 200
+    assert profile["profile"]["role"] == "high_end"
+    assert profile["profile"]["max_output_tokens"] == 128_000
+    assert profile["profile"]["remaining_turns"] == 24
+    assert profile["summary"]["turns"] == 1
+    assert profile["export"]["history"]
+    status, history = _request(
+        app, "GET", "/api/history?session_id=" + urllib.parse.quote(first["session_id"])
+    )
+    assert status == 200 and "profile" in history and "summary" in history
+    # high_end without explicit limits uses the full profile, not 32K/10.
+    status, preview = _request(app, "POST", "/api/preview", {"task": "Hi", "role": "high_end"})
+    assert status == 200
+    assert preview["max_output_tokens"] == 128_000 and preview["max_turns"] == 25
+
+
 def test_scene_api_for_prompt_to_video(app: str) -> None:
     status, payload = _request(
         app, "POST", "/api/scene",

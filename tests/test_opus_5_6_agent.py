@@ -24,6 +24,7 @@ from skillopt.agents.opus_5_6_agent import (
     AgentResult,
     Opus56AgentError,
     Opus56AgentParseError,
+    extract_answer,
     extract_answer_tag,
     extract_json,
     main,
@@ -281,6 +282,58 @@ def test_extract_json_tolerates_leading_thinking_text() -> None:
     assert extract_json('```\n[1, 2]\n```') == [1, 2]
     with pytest.raises(Opus56AgentParseError):
         extract_json("no json here")
+
+
+def test_profile_and_summary_track_the_session() -> None:
+    transport = FakeTransport(["first answer", "second answer"])
+    agent = make_agent(transport)
+    first = agent.run("First task")
+    assert first.session_usage["prompt_tokens"] == 100
+    assert first.session_cost_usd == pytest.approx(100 * 4e-6 + 50 * 20e-6)
+    assert first.stage == "target" and first.elapsed_ms >= 0.0
+    agent.follow_up("Second task")
+    profile = agent.profile()
+    assert profile["turns_used"] == 2
+    assert profile["remaining_turns"] == 8
+    assert profile["usage"]["total_tokens"] == 300
+    assert profile["system_prompt_sha256"]
+    summary = agent.session_summary()
+    assert summary["turns"] == 2 and summary["first_task"] == "First task"
+    assert summary["last_answer"] == "second answer"
+    exported = agent.export_history()
+    assert exported["profile"]["model"] == MODEL_ID
+    assert len(exported["history"]) == 4
+    agent.reset()
+    assert agent.session_usage["total_tokens"] == 0
+    assert agent.profile()["turns_used"] == 0
+
+
+def test_verify_adds_an_evidence_instruction_but_keeps_history_clean() -> None:
+    transport = FakeTransport(["checked and confirmed"])
+    result = make_agent(transport).run("Do the thing", verify=True)
+    assert result.verified is True
+    assert "Verification required" in transport.calls[0]["messages"][-1]["content"]
+    assert "Verification required" not in agent_history_content(result)
+
+
+def test_structured_parse_failure_does_not_record_a_turn() -> None:
+    agent = make_agent(FakeTransport(["not json at all"]))
+    with pytest.raises(Opus56AgentParseError):
+        agent.run("Hi", structured=True)
+    assert agent.history == []
+    assert agent.turns_used == 0
+
+
+def test_extract_json_uses_the_second_fence_and_scans_past_prose() -> None:
+    text = "thinking first\n```\nnot json\n```\nthen: {\"answer\": \"ok\"}\ntrailing"
+    assert extract_json(text) == {"answer": "ok"}
+    assert extract_answer(text, structured=True) == "ok"
+    assert extract_answer("<ANSWER> 42 </ANSWER>", structured=False) == "42"
+    assert extract_answer("plain text") is None
+
+
+def test_extract_answer_tag_is_case_insensitive_and_attribute_tolerant() -> None:
+    assert extract_answer_tag('<Answer id="1"> 42 </Answer>') == "42"
 
 
 def test_extract_answer_tag() -> None:

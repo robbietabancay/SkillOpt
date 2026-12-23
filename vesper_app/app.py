@@ -19,7 +19,8 @@ API
 - ``POST /api/preview``      build (but do not send) system/user prompts
 - ``POST /api/prompt``       run a first task or follow up a session
 - ``POST /api/chat``         shorthand prompt with chat defaults
-- ``GET  /api/history``      inspect a session (``?session_id=...``)
+- ``GET  /api/history``      inspect a session, with profile + summary
+- ``GET  /api/profile``      profile/summary for a session (``?session_id=...``)
 - ``POST /api/reset``        forget a session
 
 Sessions are keyed by an opaque ``session_id`` issued by the server.
@@ -51,7 +52,13 @@ from skillopt.agents.vesper import (
     create_vesper,
     create_vesper_free,
 )
-from skillopt.model.opus_5_6 import MODEL_ID, VALID_EFFORTS, normalize_effort
+from skillopt.model.opus_5_6 import (
+    HIGH_END_MAX_OUTPUT_TOKENS,
+    HIGH_END_MAX_TURNS,
+    MODEL_ID,
+    VALID_EFFORTS,
+    normalize_effort,
+)
 from skillopt.model.opus_5_6 import capabilities as opus_capabilities
 from vesper_studio.app import SCENE_PRESETS, plan_scene
 from vesper_web.app import demo_transport, resolve_web_mode
@@ -160,10 +167,16 @@ class _Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 return None, str(exc)
         try:
-            max_output_tokens = int(
-                body.get("max_output_tokens") or _DEFAULT_MAX_OUTPUT_TOKENS
-            )
-            max_turns = int(body.get("max_turns") or _DEFAULT_MAX_TURNS)
+            if body.get("max_output_tokens") in (None, ""):
+                max_output_tokens = (
+                    HIGH_END_MAX_OUTPUT_TOKENS if role == "high_end" else _DEFAULT_MAX_OUTPUT_TOKENS
+                )
+            else:
+                max_output_tokens = int(body["max_output_tokens"])
+            if body.get("max_turns") in (None, ""):
+                max_turns = HIGH_END_MAX_TURNS if role == "high_end" else _DEFAULT_MAX_TURNS
+            else:
+                max_turns = int(body["max_turns"])
         except (TypeError, ValueError):
             return None, "max_output_tokens and max_turns must be integers"
         return {
@@ -174,6 +187,7 @@ class _Handler(BaseHTTPRequestHandler):
             "max_output_tokens": max_output_tokens,
             "max_turns": max_turns,
             "structured": bool(body.get("structured", False)),
+            "verify": bool(body.get("verify", False)),
         }, None
 
     def _run_session(
@@ -207,10 +221,13 @@ class _Handler(BaseHTTPRequestHandler):
                         parsed["text"],
                         context=parsed["context"],
                         structured=parsed["structured"],
+                        verify=parsed.get("verify", False),
                     )
                 else:
                     result = session.agent.follow_up(
-                        parsed["text"], structured=parsed["structured"]
+                        parsed["text"],
+                        structured=parsed["structured"],
+                        verify=parsed.get("verify", False),
                     )
             except VesperError as exc:
                 return {"error": str(exc)}, 502
@@ -248,6 +265,14 @@ class _Handler(BaseHTTPRequestHandler):
                     "mode": self.server.mode,
                     "demo": self.server.demo,
                     "free": self.server.mode == "free",
+                    "version": "vesper-2.0",
+                    "features": [
+                        "session-profile",
+                        "session-summary",
+                        "verification",
+                        "history-export",
+                        "command-palette",
+                    ],
                 },
             )
         elif parsed.path == "/api/capabilities":
@@ -264,6 +289,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"scenes": SCENE_PRESETS})
         elif parsed.path == "/api/history":
             self._handle_history(parse_qs(parsed.query))
+        elif parsed.path == "/api/profile":
+            self._handle_profile(parse_qs(parsed.query))
         else:
             self._send_json(404, {"error": f"unknown path: {parsed.path}"})
 
@@ -311,6 +338,10 @@ class _Handler(BaseHTTPRequestHandler):
                 "model": agent.model,
                 "effort": agent.effort,
                 "role": parsed["role"],
+                "max_output_tokens": parsed["max_output_tokens"],
+                "max_turns": parsed["max_turns"],
+                "verify": parsed.get("verify", False),
+                "profile": agent.profile(),
                 "mode": self.server.mode,
                 "free": self.server.mode == "free",
             },
@@ -352,9 +383,28 @@ class _Handler(BaseHTTPRequestHandler):
                 "model": session.agent.model,
                 "effort": session.agent.effort,
                 "turns": session.agent.turns_used,
+                "profile": session.agent.profile(),
+                "summary": session.agent.session_summary(),
                 "history": session.agent.history,
             }
         self._send_json(200, payload)
+
+    def _handle_profile(self, query: dict[str, list[str]]) -> None:
+        session_id = (query.get("session_id") or [""])[0].strip()
+        with self.server.lock:
+            session = self.server.sessions.get(session_id) if session_id else None
+            if session is None:
+                self._send_json(404, {"error": "unknown session"})
+                return
+            self._send_json(
+                200,
+                {
+                    "session_id": session_id,
+                    "profile": session.agent.profile(),
+                    "summary": session.agent.session_summary(),
+                    "export": session.agent.export_history(),
+                },
+            )
 
     def _handle_reset(self) -> None:
         body = self._read_json_body() or {}

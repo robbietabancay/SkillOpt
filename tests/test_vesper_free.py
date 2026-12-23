@@ -56,6 +56,15 @@ def test_free_transport_answers_arithmetic_with_zero_cost() -> None:
     assert usage["total_tokens"] > 0
 
 
+def test_free_transport_percentage_and_square_root() -> None:
+    text, _ = free_local_transport(messages=_messages("What is 20% of 150?"))
+    assert "20% of 150 = 30" in text
+    text, _ = free_local_transport(messages=_messages("What is the square root of 144?"))
+    assert "√144 = 12" in text
+    text, _ = free_local_transport(messages=_messages("square root of -1"))
+    assert "not real numbers" in text
+
+
 def test_free_transport_conversions() -> None:
     text, _ = free_local_transport(messages=_messages("100 km to miles"))
     assert "62.1371" in text and "miles" in text
