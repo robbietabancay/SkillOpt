@@ -1,0 +1,843 @@
+"use strict";
+/* Vesper Studio — dependency-free 3D renderer, video editor, and
+   prompt-to-video generator. All rendering happens in the browser. */
+
+const $ = (id) => document.getElementById(id);
+
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  setTimeout(() => { el.style.display = "none"; }, 2600);
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function shade(hex, factor) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, Math.round(((n >> 16) & 255) * factor));
+  const g = Math.min(255, Math.round(((n >> 8) & 255) * factor));
+  const b = Math.min(255, Math.round((n & 255) * factor));
+  return `rgb(${r},${g},${b})`;
+}
+
+/* ── Tabs ──────────────────────────────────────────────────────────────── */
+
+let activePage = "3d";
+document.querySelectorAll("nav.tabs button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("nav.tabs button").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    activePage = btn.dataset.page;
+    $("page-" + activePage).classList.add("active");
+  });
+});
+
+/* ════════════════════════════════════════════════════════════════════════
+   3D STUDIO — software renderer (perspective, painter's sort, flat shading)
+   ════════════════════════════════════════════════════════════════════════ */
+
+function quadToTris(quad) {
+  return [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]];
+}
+
+function buildCube(size = 1) {
+  const s = size;
+  const verts = [
+    [-s, -s, -s], [s, -s, -s], [s, s, -s], [-s, s, -s],
+    [-s, -s, s], [s, -s, s], [s, s, s], [-s, s, s],
+  ];
+  const quads = [
+    [0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4],
+    [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5],
+  ];
+  return { verts, faces: quads.flatMap(quadToTris) };
+}
+
+function buildPyramid(size = 1) {
+  const s = size;
+  const verts = [
+    [-s, -s, -s], [s, -s, -s], [s, -s, s], [-s, -s, s], [0, s, 0],
+  ];
+  return {
+    verts,
+    faces: [[0, 4, 1], [1, 4, 2], [2, 4, 3], [3, 4, 0], [0, 2, 1], [0, 3, 2]],
+  };
+}
+
+function buildSphere(radius = 1, latSeg = 10, lonSeg = 14) {
+  const verts = [];
+  for (let i = 0; i <= latSeg; i++) {
+    const phi = -Math.PI / 2 + (i * Math.PI) / latSeg;
+    for (let j = 0; j <= lonSeg; j++) {
+      const theta = (j * 2 * Math.PI) / lonSeg;
+      verts.push([
+        radius * Math.cos(phi) * Math.cos(theta),
+        radius * Math.sin(phi),
+        radius * Math.cos(phi) * Math.sin(theta),
+      ]);
+    }
+  }
+  const faces = [];
+  const idx = (i, j) => i * (lonSeg + 1) + j;
+  for (let i = 0; i < latSeg; i++) {
+    for (let j = 0; j < lonSeg; j++) {
+      faces.push([idx(i, j), idx(i, j + 1), idx(i + 1, j + 1)]);
+      faces.push([idx(i, j), idx(i + 1, j + 1), idx(i + 1, j)]);
+    }
+  }
+  return { verts, faces };
+}
+
+function buildCone(radius = 1, height = 1.6, seg = 12) {
+  const verts = [[0, height / 2, 0]];
+  for (let j = 0; j < seg; j++) {
+    const theta = (j * 2 * Math.PI) / seg;
+    verts.push([radius * Math.cos(theta), -height / 2, radius * Math.sin(theta)]);
+  }
+  const faces = [];
+  for (let j = 0; j < seg; j++) {
+    const next = 1 + ((j + 1) % seg);
+    faces.push([0, next, 1 + j]); // side triangle (apex, next ring, ring)
+    faces.push([1 + j, next, 1]); // base fan (downward)
+  }
+  return { verts, faces };
+}
+
+const BUILDERS = {
+  cube: () => buildCube(1),
+  pyramid: () => buildPyramid(1),
+  sphere: () => buildSphere(1),
+  cone: () => buildCone(1, 1.6),
+};
+
+let objects = [];
+let selected = 0;
+let yaw = -0.6, pitch = 0.35, autoRotate = false;
+let lightAngle = 35;
+let frameCount = 0, lastFpsTime = performance.now();
+
+function addObject(kind) {
+  const palette = ["#f5b84b", "#8b7cf6", "#2dd4bf", "#fb7185", "#4ade80", "#f97316"];
+  const colors = ["#f5b84b", "#8b7cf6", "#2dd4bf", "#fb7185", "#4ade80", "#f97316"];
+  const index = objects.length;
+  objects.push({
+    kind,
+    mesh: BUILDERS[kind](),
+    pos: [-1.6 + (index % 3) * 1.6, 0, -1.2 + Math.floor(index / 3) * 1.6],
+    rot: [0, 0, 0],
+    scale: 1,
+    color: palette[index % palette.length] || colors[0],
+  });
+  selected = objects.length - 1;
+  syncObjectUI();
+}
+
+function removeSelected() {
+  if (!objects.length) return;
+  objects.splice(selected, 1);
+  selected = Math.max(0, objects.length - 1);
+  syncObjectUI();
+}
+
+function syncObjectUI() {
+  const list = $("obj-list");
+  list.innerHTML = "";
+  objects.forEach((obj, i) => {
+    const row = document.createElement("div");
+    row.className = "obj" + (i === selected ? " selected" : "");
+    row.innerHTML = `<span class="dot" style="background:${obj.color}"></span><b>${obj.kind}</b><span>${obj.pos.map((v) => v.toFixed(1)).join(", ")}</span>`;
+    row.addEventListener("click", () => { selected = i; syncObjectUI(); });
+    const del = document.createElement("button");
+    del.className = "del"; del.type = "button"; del.textContent = "×";
+    del.addEventListener("click", (e) => { e.stopPropagation(); selected = i; removeSelected(); });
+    row.append(del);
+    list.append(row);
+  });
+  const obj = objects[selected];
+  $("stat-objs").textContent = objects.length;
+  if (!obj) {
+    $("selected-name").textContent = "No objects yet — add one above.";
+    return;
+  }
+  $("selected-name").textContent = `${obj.kind} #${selected + 1}`;
+  $("obj-color").value = obj.color;
+  $("obj-scale").value = obj.scale;
+  $("scale-val").textContent = Number(obj.scale).toFixed(2);
+  $("rot-x").value = obj.rot[0];
+  $("rot-y").value = obj.rot[1];
+  $("rot-z").value = obj.rot[2];
+  $("obj-height").value = obj.pos[1];
+}
+
+document.querySelectorAll("[data-add]").forEach((btn) => {
+  btn.addEventListener("click", () => addObject(btn.dataset.add));
+});
+$("autorotate").addEventListener("change", (e) => { autoRotate = e.target.checked; });
+$("wireframe").addEventListener("change", () => {});
+$("light-angle").addEventListener("input", (e) => {
+  lightAngle = Number(e.target.value);
+  $("light-val").textContent = lightAngle + "°";
+});
+$("obj-color").addEventListener("input", (e) => {
+  const obj = objects[selected];
+  if (obj) { obj.color = e.target.value; syncObjectUI(); }
+});
+$("obj-scale").addEventListener("input", (e) => {
+  const obj = objects[selected];
+  if (obj) { obj.scale = Number(e.target.value); $("scale-val").textContent = obj.scale.toFixed(2); }
+});
+[["rot-x", 0], ["rot-y", 1], ["rot-z", 2]].forEach(([id, axis]) => {
+  $(id).addEventListener("input", (e) => {
+    const obj = objects[selected];
+    if (obj) obj.rot[axis] = Number(e.target.value) || 0;
+  });
+});
+$("obj-height").addEventListener("input", (e) => {
+  const obj = objects[selected];
+  if (obj) obj.pos[1] = Number(e.target.value) || 0;
+});
+
+const glCanvas = $("gl");
+const glCtx = glCanvas.getContext("2d");
+let dragging = false, lastX = 0, lastY = 0;
+glCanvas.addEventListener("pointerdown", (e) => {
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  glCanvas.setPointerCapture(e.pointerId);
+});
+glCanvas.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  yaw += (e.clientX - lastX) * 0.008;
+  pitch = Math.max(-1.2, Math.min(1.2, pitch + (e.clientY - lastY) * 0.006));
+  lastX = e.clientX; lastY = e.clientY;
+});
+glCanvas.addEventListener("pointerup", () => { dragging = false; });
+
+function rotatePoint(p, rx, ry, rz) {
+  let [x, y, z] = p;
+  let c = Math.cos(rx), s = Math.sin(rx);
+  [y, z] = [y * c - z * s, y * s + z * c];
+  c = Math.cos(ry); s = Math.sin(ry);
+  [x, z] = [x * c + z * s, -x * s + z * c];
+  c = Math.cos(rz); s = Math.sin(rz);
+  [x, y] = [x * c - y * s, x * s + y * c];
+  return [x, y, z];
+}
+
+function draw3D() {
+  const W = glCanvas.width, H = glCanvas.height;
+  glCtx.fillStyle = "#0d1324";
+  glCtx.fillRect(0, 0, W, H);
+  // Ground grid
+  glCtx.strokeStyle = "rgba(139,124,246,0.18)";
+  glCtx.beginPath();
+  for (let i = -4; i <= 4; i++) {
+    glCtx.moveTo(W / 2 + i * 60, H - 120);
+    glCtx.lineTo(W / 2 + i * 60 * 1.6, H + 40);
+    glCtx.moveTo(W / 2 - 260, H - 120 + i * 28);
+    glCtx.lineTo(W / 2 + 260, H - 120 + i * 28);
+  }
+  glCtx.stroke();
+
+  const light = [Math.cos((lightAngle * Math.PI) / 180), 0.85, 0.45];
+  const lightLen = Math.hypot(...light);
+  const lightDir = light.map((v) => v / lightLen);
+  const focal = 520, camDist = 6.5;
+  const drawn = [];
+  for (const obj of objects) {
+    const [rrx, rry, rrz] = obj.rot.map((d) => (d * Math.PI) / 180);
+    const transformed = obj.mesh.verts.map((v) => {
+      const scaled = v.map((c) => c * obj.scale);
+      const rotated = rotatePoint(scaled, rrx, rry, rrz);
+      return [rotated[0] + obj.pos[0], rotated[1] + obj.pos[1], rotated[2] + obj.pos[2]];
+    });
+    for (const face of obj.mesh.faces) {
+      const pts = face.map((i) => transformed[i]);
+      // Camera orbit (world rotation)
+      const camPts = pts.map((p) => rotatePoint(p, pitch, yaw, 0));
+      if (camPts.some((p) => p[2] + camDist < 0.6)) continue;
+      const projected = camPts.map((p) => ({
+        x: W / 2 + (p[0] * focal) / (p[2] + camDist),
+        y: H / 2 - (p[1] * focal) / (p[2] + camDist),
+        depth: p[2] + camDist,
+      }));
+      const a = pts[0], b = pts[1], c = pts[2];
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+      const nLen = Math.hypot(...n) || 1;
+      const dot = Math.abs(
+        (n[0] / nLen) * lightDir[0] + (n[1] / nLen) * lightDir[1] + (n[2] / nLen) * lightDir[2]
+      );
+      drawn.push({
+        projected,
+        depth: projected.reduce((sum, p) => sum + p.depth, 0) / projected.length,
+        color: shade(obj.color, 0.35 + 0.65 * dot),
+      });
+    }
+  }
+  drawn.sort((a, b) => b.depth - a.depth);
+  const wireframe = $("wireframe").checked;
+  for (const face of drawn) {
+    glCtx.beginPath();
+    face.projected.forEach((p, i) => (i === 0 ? glCtx.moveTo(p.x, p.y) : glCtx.lineTo(p.x, p.y)));
+    glCtx.closePath();
+    if (!wireframe) {
+      glCtx.fillStyle = face.color;
+      glCtx.fill();
+    }
+    glCtx.strokeStyle = "rgba(0,0,0,0.35)";
+    glCtx.stroke();
+  }
+  $("stat-tris").textContent = drawn.length;
+}
+
+function loop3D(now) {
+  if (autoRotate) yaw += 0.008;
+  if (activePage === "3d") {
+    draw3D();
+    frameCount++;
+    if (now - lastFpsTime > 1000) {
+      $("stat-fps").textContent = frameCount;
+      frameCount = 0;
+      lastFpsTime = now;
+    }
+  }
+  requestAnimationFrame(loop3D);
+}
+addObject("cube");
+addObject("sphere");
+requestAnimationFrame(loop3D);
+
+/* ════════════════════════════════════════════════════════════════════════
+   VIDEO EDITOR — canvas compositing + MediaRecorder WebM export
+   ════════════════════════════════════════════════════════════════════════ */
+
+const editorCanvas = $("editor");
+const editorCtx = editorCanvas.getContext("2d");
+const sourceVideo = $("source-video");
+let videoReady = false;
+
+const FILTERS = {
+  none: "none",
+  warm: "sepia(0.45) saturate(1.35)",
+  vivid: "saturate(1.7) contrast(1.15)",
+  mono: "grayscale(1)",
+  bright: "brightness(1.28)",
+  cool: "hue-rotate(-22deg) saturate(1.1)",
+};
+
+$("video-file").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  sourceVideo.src = URL.createObjectURL(file);
+  sourceVideo.load();
+});
+sourceVideo.addEventListener("loadedmetadata", () => {
+  videoReady = true;
+  $("source-info").textContent =
+    `${sourceVideo.videoWidth}×${sourceVideo.videoHeight} · ${sourceVideo.duration.toFixed(1)}s · local only`;
+  $("stat-duration").textContent = sourceVideo.duration.toFixed(1) + "s";
+  $("trim-end").value = 100;
+  updateTrimStats();
+});
+sourceVideo.addEventListener("error", () => toast("Could not load that video file."));
+
+$("play-btn").addEventListener("click", () => {
+  if (!videoReady) { toast("Load a video file first."); return; }
+  sourceVideo.play().catch(() => toast("Playback failed."));
+  $("play-btn").textContent = "⏸ Pause";
+});
+$("stop-btn").addEventListener("click", () => {
+  sourceVideo.pause();
+  sourceVideo.currentTime = trimStartSec();
+  $("play-btn").textContent = "▶ Play";
+});
+sourceVideo.addEventListener("pause", () => { $("play-btn").textContent = "▶ Play"; });
+
+$("speed").addEventListener("change", (e) => {
+  sourceVideo.playbackRate = Number(e.target.value);
+});
+$("seek").addEventListener("input", (e) => {
+  if (videoReady) sourceVideo.currentTime = (Number(e.target.value) / 100) * sourceVideo.duration;
+});
+
+function trimStartSec() {
+  return videoReady ? (Number($("trim-start").value) / 100) * sourceVideo.duration : 0;
+}
+function trimEndSec() {
+  return videoReady ? (Number($("trim-end").value) / 100) * sourceVideo.duration : 0;
+}
+function updateTrimStats() {
+  const d = videoReady ? sourceVideo.duration : 0;
+  $("trim-start-val").textContent = trimStartSec().toFixed(1) + "s";
+  $("trim-end-val").textContent = d ? trimEndSec().toFixed(1) + "s" : "—";
+  $("stat-selected").textContent = d ? (trimEndSec() - trimStartSec()).toFixed(1) + "s" : "—";
+}
+["trim-start", "trim-end"].forEach((id) => $(id).addEventListener("input", updateTrimStats));
+$("overlay-text").addEventListener("input", () => {
+  $("stat-overlay").textContent = $("overlay-text").value.trim() ? "on" : "off";
+});
+$("overlay-size").addEventListener("input", (e) => {
+  $("overlay-size-val").textContent = e.target.value + "px";
+});
+
+function drawEditor() {
+  const W = editorCanvas.width, H = editorCanvas.height;
+  editorCtx.filter = "none";
+  if (videoReady && sourceVideo.readyState >= 2) {
+    editorCtx.filter = FILTERS[$("filter").value] || "none";
+    editorCtx.drawImage(sourceVideo, 0, 0, W, H);
+  } else {
+    const grad = editorCtx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, "#2b1055");
+    grad.addColorStop(1, "#ff7e5f");
+    editorCtx.fillStyle = grad;
+    editorCtx.fillRect(0, 0, W, H);
+    editorCtx.fillStyle = "rgba(255,255,255,0.9)";
+    editorCtx.font = "600 28px system-ui, sans-serif";
+    editorCtx.textAlign = "center";
+    editorCtx.fillText("Vesper Studio — load a video to edit it", W / 2, H / 2);
+    editorCtx.font = "16px system-ui, sans-serif";
+    editorCtx.fillStyle = "rgba(255,255,255,0.7)";
+    editorCtx.fillText("Files never leave your device.", W / 2, H / 2 + 34);
+  }
+  editorCtx.filter = "none";
+  const text = $("overlay-text").value.trim();
+  if (text) {
+    const size = Number($("overlay-size").value);
+    editorCtx.font = `800 ${size}px system-ui, sans-serif`;
+    editorCtx.textAlign = "center";
+    editorCtx.shadowColor = "rgba(0,0,0,0.55)";
+    editorCtx.shadowBlur = 10;
+    editorCtx.fillStyle = $("overlay-color").value;
+    const y = { bottom: H - size, top: size * 1.4, center: H / 2 }[$("overlay-pos").value];
+    editorCtx.fillText(text, W / 2, y);
+    editorCtx.shadowBlur = 0;
+  }
+  if (videoReady && document.activeElement !== $("seek")) {
+    $("seek").value = String((sourceVideo.currentTime / sourceVideo.duration) * 100);
+    $("seek-val").textContent = sourceVideo.currentTime.toFixed(1) + "s";
+  }
+}
+
+function editorLoop() {
+  if (activePage === "editor") drawEditor();
+  requestAnimationFrame(editorLoop);
+}
+requestAnimationFrame(editorLoop);
+
+$("export-btn").addEventListener("click", async () => {
+  if (!videoReady) { toast("Load a video file first."); return; }
+  if (typeof MediaRecorder === "undefined") {
+    toast("MediaRecorder is not supported in this browser.");
+    return;
+  }
+  const start = trimStartSec(), end = trimEndSec();
+  if (end <= start) { toast("Trim range is empty — check start/end."); return; }
+  const btn = $("export-btn");
+  btn.disabled = true;
+  btn.textContent = "● Recording…";
+  const stream = editorCanvas.captureStream(30);
+  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+    ? "video/webm;codecs=vp9" : "video/webm";
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 5_000_000 });
+  const chunks = [];
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const done = new Promise((resolve) => { recorder.onstop = resolve; });
+  sourceVideo.currentTime = start;
+  sourceVideo.playbackRate = Number($("speed").value);
+  recorder.start();
+  try { await sourceVideo.play(); } catch (_) {}
+  const check = setInterval(() => {
+    if (sourceVideo.currentTime >= end || sourceVideo.paused && sourceVideo.currentTime >= end) {
+      clearInterval(check);
+      sourceVideo.pause();
+      recorder.stop();
+    }
+  }, 100);
+  await done;
+  downloadBlob(new Blob(chunks, { type: "video/webm" }), "vesper-edit.webm");
+  btn.disabled = false;
+  btn.textContent = "⬇ Export trimmed WebM";
+  toast("Exported vesper-edit.webm");
+});
+
+/* ════════════════════════════════════════════════════════════════════════
+   PROMPT TO VIDEO — procedural scenes, planned by the local backend
+   ════════════════════════════════════════════════════════════════════════ */
+
+const genCanvas = $("gen");
+const genCtx = genCanvas.getContext("2d");
+let genSpec = {
+  title: "Sunset over the ocean",
+  prompt: "a sunset over the ocean with waves and clouds",
+  scene: "sunset",
+  palette: { sky_top: "#2b1055", sky_bottom: "#ff7e5f", ground: "#7a4a2b", accent: "#ffcf7d" },
+  elements: ["sun", "clouds", "waves"],
+};
+let genPlaying = false, genStart = 0;
+
+function pseudo(i, seed) {
+  const x = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function drawSky(ctx, W, H, spec) {
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, spec.palette.sky_top);
+  grad.addColorStop(1, spec.palette.sky_bottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  if (spec.elements.includes("stars")) {
+    for (let i = 0; i < 90; i++) {
+      const x = pseudo(i, 1) * W, y = pseudo(i, 2) * H * 0.6;
+      const twinkle = 0.5 + 0.5 * Math.sin(performance.now() / 300 + i);
+      ctx.globalAlpha = 0.35 + 0.65 * twinkle;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(x, y, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawClouds(ctx, W, t) {
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  for (let i = 0; i < 4; i++) {
+    const x = ((i * 280 + t * 12) % (W + 220)) - 110;
+    const y = 60 + i * 38;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 52, 18, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + 34, y + 4, 38, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawScene(ctx, W, H, spec, t) {
+  drawSky(ctx, W, H, spec);
+  const horizon = H * 0.68;
+  const el = new Set(spec.elements);
+  if (el.has("sun")) {
+    ctx.save();
+    ctx.shadowColor = spec.palette.accent;
+    ctx.shadowBlur = 46;
+    ctx.fillStyle = spec.palette.accent;
+    ctx.beginPath();
+    ctx.arc(W * 0.72, H * 0.3 + Math.sin(t) * 4, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  if (el.has("moon")) {
+    ctx.fillStyle = "#f1f5f9";
+    ctx.beginPath();
+    ctx.arc(W * 0.24, H * 0.24, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = spec.palette.sky_top;
+    ctx.beginPath();
+    ctx.arc(W * 0.24 + 12, H * 0.24 - 6, 24, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (el.has("clouds")) drawClouds(ctx, W, t);
+  if (el.has("mountains")) {
+    ctx.fillStyle = spec.palette.ground;
+    ctx.beginPath();
+    ctx.moveTo(0, horizon);
+    ctx.lineTo(W * 0.18, H * 0.3);
+    ctx.lineTo(W * 0.34, horizon);
+    ctx.lineTo(W * 0.52, H * 0.24);
+    ctx.lineTo(W * 0.7, horizon);
+    ctx.lineTo(W * 0.86, H * 0.34);
+    ctx.lineTo(W, horizon);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (el.has("buildings")) {
+    for (let i = 0; i < 9; i++) {
+      const bw = W / 9;
+      const bh = H * (0.28 + pseudo(i, 3) * 0.3);
+      ctx.fillStyle = "#232338";
+      ctx.fillRect(i * bw + 4, horizon - bh, bw - 8, bh);
+      ctx.fillStyle = spec.palette.accent;
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 2; c++) {
+          if (pseudo(i * 10 + r * 3 + c, 4) > 0.45) {
+            ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 2 + i + r);
+            ctx.fillRect(i * bw + 12 + c * 14, horizon - bh + 14 + r * 22, 7, 9);
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  if (el.has("trees")) {
+    for (let i = 0; i < 7; i++) {
+      const x = (i + 0.5) * (W / 7);
+      const h = 60 + pseudo(i, 5) * 40;
+      ctx.fillStyle = "#4a3220";
+      ctx.fillRect(x - 4, horizon - 26, 8, 26);
+      ctx.fillStyle = "#2d6a4f";
+      ctx.beginPath();
+      ctx.moveTo(x, horizon - 26 - h);
+      ctx.lineTo(x - 26, horizon - 26);
+      ctx.lineTo(x + 26, horizon - 26);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  if (el.has("waves")) {
+    ctx.fillStyle = spec.palette.ground;
+    ctx.fillRect(0, horizon, W, H - horizon);
+    ctx.strokeStyle = "rgba(255,255,255,0.75)";
+    ctx.lineWidth = 2;
+    for (let layer = 0; layer < 3; layer++) {
+      ctx.beginPath();
+      for (let x = 0; x <= W; x += 8) {
+        const y = horizon + 12 + layer * 22 + Math.sin(x / 38 + t * 2.4 + layer) * 6;
+        x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  } else {
+    ctx.fillStyle = spec.palette.ground;
+    ctx.fillRect(0, horizon, W, H - horizon);
+  }
+  if (el.has("ship")) {
+    const x = W * 0.3 + Math.sin(t * 0.6) * 8;
+    const y = horizon + 14 + Math.sin(t * 1.8) * 3;
+    ctx.fillStyle = "#6b3f1d";
+    ctx.beginPath();
+    ctx.moveTo(x - 34, y);
+    ctx.lineTo(x + 34, y);
+    ctx.lineTo(x + 22, y + 14);
+    ctx.lineTo(x - 22, y + 14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#e8e3d8";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y - 44);
+    ctx.stroke();
+    ctx.fillStyle = "#f8f6ef";
+    ctx.beginPath();
+    ctx.moveTo(x, y - 42);
+    ctx.lineTo(x, y - 6);
+    ctx.lineTo(x + 24, y - 6);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (el.has("rocket")) {
+    const x = W * 0.5 + Math.sin(t * 0.7) * 30;
+    const y = H * 0.45 + Math.cos(t * 0.5) * 14;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.PI / 4 + Math.sin(t) * 0.06);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 16, 42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.moveTo(-16, 12);
+    ctx.lineTo(-30, 32);
+    ctx.lineTo(-8, 24);
+    ctx.closePath();
+    ctx.moveTo(16, 12);
+    ctx.lineTo(30, 32);
+    ctx.lineTo(8, 24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#f97316";
+    ctx.beginPath();
+    ctx.moveTo(-7, 42);
+    ctx.lineTo(0, 42 + 18 + Math.sin(t * 12) * 5);
+    ctx.lineTo(7, 42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  if (el.has("lighthouse")) {
+    const x = W * 0.82;
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(x - 14, horizon - 90, 28, 90);
+    ctx.fillStyle = "#ef4444";
+    ctx.fillRect(x - 14, horizon - 72, 28, 16);
+    ctx.fillRect(x - 14, horizon - 42, 28, 16);
+    ctx.fillStyle = "#fbbf24";
+    ctx.fillRect(x - 18, horizon - 106, 36, 16);
+    ctx.fillStyle = "rgba(251,191,36,0.18)";
+    const beam = ctx.createLinearGradient(x, horizon - 98, x - 220 * Math.cos(t), horizon - 98 - 120 * Math.sin(t));
+    beam.addColorStop(0, "rgba(251,191,36,0.5)");
+    beam.addColorStop(1, "rgba(251,191,36,0)");
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(x, horizon - 98);
+    ctx.lineTo(x - 220 * Math.cos(t), horizon - 98 - 120 * Math.sin(t) - 14);
+    ctx.lineTo(x - 220 * Math.cos(t), horizon - 98 - 120 * Math.sin(t) + 14);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (el.has("lamp")) {
+    for (let i = 0; i < 6; i++) {
+      const x = (i + 0.5) * (W / 6);
+      ctx.fillStyle = "#111827";
+      ctx.fillRect(x - 3, horizon - 46, 6, 46);
+      ctx.save();
+      ctx.shadowColor = spec.palette.accent;
+      ctx.shadowBlur = 18;
+      ctx.fillStyle = spec.palette.accent;
+      ctx.beginPath();
+      ctx.arc(x, horizon - 52, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  if (el.has("birds")) {
+    ctx.strokeStyle = "rgba(17,24,39,0.85)";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const x = ((i * 200 + t * 28) % (W + 80)) - 40;
+      const y = 80 + i * 26 + Math.sin(t * 2 + i) * 5;
+      ctx.beginPath();
+      ctx.moveTo(x - 12, y);
+      ctx.quadraticCurveTo(x - 5, y - 7, x, y);
+      ctx.quadraticCurveTo(x + 5, y - 7, x + 12, y);
+      ctx.stroke();
+    }
+  }
+  // Title card
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.fillRect(0, 0, W, 44);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "600 18px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("✦ " + (genSpec.title || "Vesper scene"), 16, 29);
+}
+
+function drawGen(tSeconds) {
+  drawScene(genCtx, genCanvas.width, genCanvas.height, genSpec, tSeconds);
+}
+
+function genLoop(now) {
+  if (activePage === "generate" && genPlaying) {
+    drawGen((now - genStart) / 1000);
+  }
+  requestAnimationFrame(genLoop);
+}
+
+async function planScene(prompt) {
+  const res = await fetch("/api/scene", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Scene planning failed");
+  return data;
+}
+
+function applyResolution() {
+  const [w, h] = $("gen-resolution").value.split("x").map(Number);
+  genCanvas.width = w;
+  genCanvas.height = h;
+  $("gen-res").textContent = `${w} × ${h}`;
+  $("gen-dur").textContent = $("gen-duration").value + "s";
+  drawGen(0);
+}
+
+async function refreshSceneChips() {
+  try {
+    const res = await fetch("/api/scenes");
+    const data = await res.json();
+    const box = $("gen-chips");
+    for (const preset of data.scenes) {
+      const chip = document.createElement("button");
+      chip.className = "chip"; chip.type = "button"; chip.textContent = preset.name;
+      chip.addEventListener("click", async () => {
+        $("gen-prompt").value = preset.prompt;
+        await generate();
+      });
+      box.append(chip);
+    }
+  } catch (_) { /* presets are a convenience */ }
+}
+
+async function generate() {
+  const prompt = $("gen-prompt").value.trim();
+  if (!prompt) { toast("Describe the scene first."); return; }
+  const planBtn = $("gen-plan");
+  planBtn.disabled = true;
+  try {
+    genSpec = await planScene(prompt);
+    $("gen-scene").textContent = genSpec.scene;
+    $("gen-plan-out").textContent = JSON.stringify(genSpec, null, 2);
+    applyResolution();
+    toast(`Scene planned: ${genSpec.scene} (${genSpec.elements.join(", ")})`);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    planBtn.disabled = false;
+  }
+}
+
+$("gen-plan").addEventListener("click", generate);
+$("gen-resolution").addEventListener("change", applyResolution);
+$("gen-duration").addEventListener("change", () => {
+  $("gen-dur").textContent = $("gen-duration").value + "s";
+});
+$("gen-play").addEventListener("click", () => {
+  if (genPlaying) {
+    genPlaying = false;
+    $("gen-play").textContent = "▶ Preview";
+  } else {
+    genPlaying = true;
+    genStart = performance.now();
+    $("gen-play").textContent = "⏸ Pause";
+  }
+});
+
+$("gen-export").addEventListener("click", async () => {
+  if (typeof MediaRecorder === "undefined") {
+    toast("MediaRecorder is not supported in this browser.");
+    return;
+  }
+  applyResolution();
+  const durationSec = Number($("gen-duration").value);
+  const btn = $("gen-export");
+  btn.disabled = true;
+  btn.textContent = "● Rendering…";
+  const stream = genCanvas.captureStream(30);
+  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+    ? "video/webm;codecs=vp9" : "video/webm";
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
+  const chunks = [];
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const done = new Promise((resolve) => { recorder.onstop = resolve; });
+  const wasPlaying = genPlaying;
+  genPlaying = true;
+  genStart = performance.now();
+  recorder.start();
+  setTimeout(() => {
+    genPlaying = false;
+    recorder.stop();
+  }, durationSec * 1000);
+  await done;
+  genPlaying = wasPlaying;
+  downloadBlob(new Blob(chunks, { type: "video/webm" }), "vesper-scene.webm");
+  btn.disabled = false;
+  btn.textContent = "⬇ Export WebM";
+  toast("Exported vesper-scene.webm");
+});
+
+$("gen-prompt").value = "A sunset over the ocean with waves and clouds";
+refreshSceneChips();
+applyResolution();
+requestAnimationFrame(genLoop);

@@ -78,10 +78,10 @@ Issues = "https://github.com/microsoft/SkillOpt/issues"
 # skillopt*      = the research package
 # skillopt_sleep = the open-source Sleep tool (decoupled, zero research dep)
 # skillopt_webui = the Gradio dashboard (installed via the `webui` extra)
-include = ["skillopt", "skillopt.*", "skillopt_sleep", "skillopt_sleep.*", "skillopt_webui", "skillopt_webui.*", "scripts*"]
+include = ["skillopt", "skillopt.*", "skillopt_sleep", "skillopt_sleep.*", "skillopt_webui", "skillopt_webui.*", "vesper_web", "vesper_web.*", "vesper_prompt", "vesper_prompt.*", "vesper_studio", "vesper_studio.*", "vesper_app", "vesper_app.*", "scripts*"]
 
 [tool.setuptools.package-data]
-"*" = ["*.md"]
+"*" = ["*.md", "*.html"]
 
 [tool.ruff]
 line-length = 120

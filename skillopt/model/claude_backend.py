@@ -12,7 +12,15 @@ import time
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from skillopt.model.common import CompatAssistantMessage, CompatToolCall, CompatToolFunction, default_model_for_backend, tracker
+from skillopt.model.common import (
+    CompatAssistantMessage,
+    CompatToolCall,
+    CompatToolFunction,
+    default_model_for_backend,
+    tracker,
+)
+from skillopt.model.opus_5_6 import is_opus_5_6, resolve_claude_model_id
+from skillopt.model.opus_5_6 import normalize_effort as _normalize_opus_5_6_effort
 
 CLAUDE_BIN = os.environ.get("CLAUDE_CLI_BIN", "claude")
 CLAUDE_PERMISSION_MODE = os.environ.get("CLAUDE_PERMISSION_MODE", "dontAsk")
@@ -214,6 +222,23 @@ def _normalize_reasoning_effort(effort: str | None) -> str | None:
     return None
 
 
+def _effort_for_model(model: str, effort: str | None) -> str | None:
+    """Resolve the ``--effort`` value for *model*.
+
+    Other models keep the historical lenient behaviour (unknown or
+    ``off`` effort is dropped, and the CLI picks its default). Opus 5.6
+    is strict instead: its adaptive thinking is always on, so ``off``
+    and unknown efforts raise rather than silently running at the wrong
+    thinking depth. An unset effort still defers to the CLI default
+    (``medium`` for Opus 5.6).
+    """
+    if not is_opus_5_6(model):
+        return _normalize_reasoning_effort(effort)
+    if effort is None or str(effort).strip() == "":
+        return None
+    return _normalize_opus_5_6_effort(effort)
+
+
 def _assistant_message_schema() -> dict[str, Any]:
     return {
         "type": "object",
@@ -242,7 +267,10 @@ def _assistant_message_schema_wrapper() -> str:
 
 
 def _run_claude_print(*, system: str, prompt: str, model: str, tools: list[dict[str, Any]] | None, tool_choice: str | dict[str, Any] | None, return_message: bool, timeout: int | None, attachments: list[dict[str, Any]] | None = None) -> tuple[str, dict[str, Any], dict[str, int]]:
-    effort = _normalize_reasoning_effort(REASONING_EFFORT)
+    # Accept friendly Opus 5.6 spellings (``opus-5.6`` etc.); other
+    # models pass through unchanged.
+    model = resolve_claude_model_id(model)
+    effort = _effort_for_model(model, REASONING_EFFORT)
     # A lingering claude/node handle can make Windows cleanup raise WinError 32.
     # Python 3.10+ supports suppressing cleanup failures while retaining
     # TemporaryDirectory's normal lifecycle and best-effort removal behavior.

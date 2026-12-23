@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vesper — the Claude Opus 5.6 agent</title>
+<meta name="description" content="Vesper is the Claude Opus 5.6 agent for SkillOpt: a long-running, effort-tuned agent with a trainable skill.">
+<style>
+  :root {
+    --bg: #0b0f1a;
+    --bg-2: #111830;
+    --panel: #141b31;
+    --panel-2: #1a2340;
+    --line: #263257;
+    --ink: #eef1fa;
+    --muted: #9aa7c7;
+    --quiet: #6d7ba3;
+    --amber: #f5b84b;
+    --violet: #8b7cf6;
+    --teal: #2dd4bf;
+    --rose: #fb7185;
+    --green: #4ade80;
+    --radius: 14px;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--sans);
+    background:
+      radial-gradient(900px 480px at 85% -10%, rgba(245, 184, 75, .12), transparent 60%),
+      radial-gradient(800px 520px at -10% 90%, rgba(139, 124, 246, .14), transparent 60%),
+      var(--bg);
+  }
+  .layout { display: grid; grid-template-columns: 360px 1fr; min-height: 100vh; }
+  /* ── Sidebar ── */
+  aside {
+    border-right: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(26, 35, 64, .55), rgba(11, 15, 26, .9));
+    padding: 28px 24px;
+    display: flex; flex-direction: column; gap: 22px;
+    overflow-y: auto;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .star {
+    width: 52px; height: 52px; flex: none; border-radius: 16px;
+    display: grid; place-items: center; font-size: 28px;
+    background: linear-gradient(140deg, #f5b84b, #8b7cf6);
+    box-shadow: 0 10px 28px rgba(245, 184, 75, .25);
+  }
+  .brand h1 { margin: 0; font-size: 30px; letter-spacing: .2px; }
+  .brand p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-block; padding: 3px 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  .badge.demo { color: #0b0f1a; background: var(--amber); border-color: var(--amber); }
+  .badge.live { color: var(--green); border-color: var(--green); }
+  h2 { margin: 0 0 10px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); }
+  .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .fact { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+  .fact b { display: block; font-size: 19px; }
+  .fact span { color: var(--muted); font-size: 12px; }
+  .controls label { display: block; margin: 12px 0 5px; font-size: 13px; color: var(--muted); }
+  select, input[type="text"], textarea {
+    width: 100%; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    font: inherit; font-size: 14px;
+  }
+  textarea { resize: vertical; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; color: var(--muted); }
+  .check input { width: 16px; height: 16px; accent-color: var(--amber); }
+  .samples { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    cursor: pointer; border: 1px solid var(--line); background: var(--panel);
+    color: var(--ink); border-radius: 999px; padding: 7px 12px; font-size: 13px;
+  }
+  .chip:hover { border-color: var(--amber); }
+  .skill-box {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px; max-height: 260px; overflow: auto; white-space: pre-wrap;
+    font-family: var(--mono); font-size: 12px; line-height: 1.55; color: #c9d4f2;
+  }
+  .fineprint { color: var(--quiet); font-size: 12px; line-height: 1.6; }
+  /* ── Chat ── */
+  main { display: flex; flex-direction: column; min-width: 0; }
+  .topbar {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 16px 24px; border-bottom: 1px solid var(--line);
+  }
+  .topbar .title { font-weight: 700; font-size: 17px; }
+  .topbar .sub { color: var(--muted); font-size: 13px; }
+  .stats { margin-left: auto; display: flex; gap: 16px; font-family: var(--mono); font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+  .stats b { color: var(--ink); font-weight: 600; }
+  .messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+  .empty { margin: auto; text-align: center; color: var(--muted); max-width: 480px; }
+  .empty .big { font-size: 22px; color: var(--ink); margin-bottom: 8px; }
+  .msg { max-width: 760px; }
+  .msg .who { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--quiet); margin-bottom: 5px; }
+  .msg.user { align-self: flex-end; }
+  .msg.user .bubble { background: linear-gradient(140deg, #f5b84b, #e8963c); color: #171203; }
+  .msg.agent .bubble { background: var(--panel-2); border: 1px solid var(--line); }
+  .bubble {
+    border-radius: var(--radius); padding: 14px 16px; white-space: pre-wrap;
+    line-height: 1.6; font-size: 15px; word-wrap: break-word;
+  }
+  .msg.agent .meta { margin-top: 6px; font-family: var(--mono); font-size: 12px; color: var(--quiet); }
+  .error .bubble { border: 1px solid var(--rose); color: #fecdd3; background: rgba(251, 113, 133, .08); }
+  .typing { color: var(--muted); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  .composer { border-top: 1px solid var(--line); padding: 16px 24px 20px; }
+  .composer textarea { min-height: 64px; }
+  .row { display: flex; gap: 10px; margin-top: 10px; align-items: center; }
+  button {
+    cursor: pointer; border: 0; border-radius: 10px; padding: 11px 18px;
+    font: inherit; font-weight: 700; font-size: 14px;
+  }
+  button.primary { background: linear-gradient(140deg, #f5b84b, #e8963c); color: #171203; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .hint { color: var(--quiet); font-size: 12px; margin-left: auto; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    .stats { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">
+      <div class="star" aria-hidden="true">✦</div>
+      <div>
+        <h1>Vesper</h1>
+        <p>the Claude Opus 5.6 agent</p>
+      </div>
+    </div>
+    <div><span id="mode-badge" class="badge">connecting…</span> <span id="model-badge" class="badge">claude-opus-5-6</span></div>
+
+    <section>
+      <h2>Why Vesper</h2>
+      <p style="color:var(--muted); line-height:1.6; margin:0; font-size:14px">
+        Vesper is a long-running agent built on Claude Opus 5.6 — 1M-token
+        context, adaptive thinking, and a trainable skill. It controls
+        thinking depth with <b>effort</b> (never manual budgets), freezes
+        its system prompt, and never edits history. SkillOpt can train
+        the skill it carries.
+      </p>
+    </section>
+
+    <section class="facts" id="facts" aria-label="Model facts">
+      <div class="fact"><b>1M</b><span>context tokens</span></div>
+      <div class="fact"><b>128K</b><span>max output</span></div>
+      <div class="fact"><b>$4 / $20</b><span>per MTok in / out</span></div>
+      <div class="fact"><b>medium</b><span>default effort</span></div>
+    </section>
+
+    <section class="controls">
+      <h2>Session</h2>
+      <label for="role">Role</label>
+      <select id="role">
+        <option value="target">Target — general rollout (medium)</option>
+        <option value="optimizer">Optimizer — reflection (high)</option>
+        <option value="coding">Coding — long-running (high)</option>
+        <option value="high_end">High end — xhigh · 128K</option>
+      </select>
+      <label for="effort">Effort</label>
+      <select id="effort">
+        <option value="">Role default</option>
+        <option value="low">low</option>
+        <option value="medium">medium</option>
+        <option value="high">high</option>
+        <option value="xhigh">xhigh</option>
+        <option value="max">max</option>
+      </select>
+      <label class="check"><input type="checkbox" id="structured"> Structured JSON response</label>
+      <label for="context">Context (first turn only)</label>
+      <textarea id="context" rows="3" placeholder="Background the first message should know…"></textarea>
+    </section>
+
+    <section>
+      <h2>Try a task</h2>
+      <div class="samples">
+        <button class="chip" data-sample="What is 6 × 7? Answer in &lt;answer&gt; tags.">Arithmetic</button>
+        <button class="chip" data-sample="Explain adaptive thinking in three bullet points.">Thinking</button>
+        <button class="chip" data-sample="Plan a small refactor of a Flask app: list the files and the order of changes.">Refactor plan</button>
+        <button class="chip" data-sample="Write a Python function that reverses a linked list, with a docstring.">Coding</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Carried skill</h2>
+      <div class="skill-box" id="skill">loading seed skill…</div>
+    </section>
+
+    <p class="fineprint">
+      Live mode needs the <code>claude</code> CLI, logged in, with Opus 5.6
+      access (30-day data retention unless your organisation is ZDR-eligible).
+      Demo mode answers with a deterministic stand-in so the UI works anywhere.
+    </p>
+  </aside>
+
+  <main>
+    <div class="topbar">
+      <div>
+        <div class="title">Vesper</div>
+        <div class="sub">Ask anything — Vesper thinks, then answers.</div>
+      </div>
+      <div class="stats">
+        <span>turn <b id="stat-turn">0</b></span>
+        <span>tokens <b id="stat-tokens">0</b></span>
+        <span>est. cost <b id="stat-cost">$0.0000</b></span>
+        <span>effort <b id="stat-effort">—</b></span>
+      </div>
+    </div>
+
+    <div class="messages" id="messages">
+      <div class="empty" id="empty">
+        <div class="big">✦ Good evening.</div>
+        <p>I'm Vesper, running on Claude Opus 5.6. Pick a role and effort on the
+        left, then send a task. I keep the whole conversation — and the skill
+        I'm carrying — intact for the whole session.</p>
+      </div>
+    </div>
+
+    <form class="composer" id="composer">
+      <textarea id="input" rows="3" placeholder="Give Vesper a task…" aria-label="Message to Vesper"></textarea>
+      <div class="row">
+        <button class="primary" id="send" type="submit">Send</button>
+        <button class="ghost" id="new-chat" type="button">New conversation</button>
+        <span class="hint">Enter to send · Shift+Enter for a new line</span>
+      </div>
+    </form>
+  </main>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const messagesEl = $("messages"), input = $("input"), form = $("composer");
+let sessionId = localStorage.getItem("vesper.session") || "";
+let busy = false;
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function addMessage(who, text, meta) {
+  $("empty")?.remove();
+  const wrap = document.createElement("div");
+  wrap.className = "msg " + who;
+  const whoEl = document.createElement("div");
+  whoEl.className = "who";
+  whoEl.textContent = who === "user" ? "You" : "✦ Vesper";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = text;
+  wrap.append(whoEl, bubble);
+  if (meta) {
+    const m = document.createElement("div");
+    m.className = "meta"; m.textContent = meta;
+    wrap.append(m);
+  }
+  messagesEl.append(wrap);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+  return wrap;
+}
+
+async function init() {
+  try {
+    const health = await api("/api/health");
+    const badge = $("mode-badge");
+    if (health.mode === "free") {
+      badge.textContent = "free mode · $0.00";
+      badge.className = "badge demo";
+    } else if (health.demo) {
+      badge.textContent = "demo mode";
+      badge.className = "badge demo";
+    } else {
+      badge.textContent = "live — claude CLI";
+      badge.className = "badge live";
+    }
+    $("model-badge").textContent = health.model;
+    const caps = await api("/api/capabilities");
+    const facts = $("facts");
+    facts.innerHTML = "";
+    const rows = [
+      [caps.context_window_tokens.toLocaleString(), "context tokens"],
+      [(caps.max_output_tokens / 1000) + "K", "max output"],
+      [`$${caps.input_price_per_mtok_usd} / $${caps.output_price_per_mtok_usd}`, "per MTok in / out"],
+      [caps.default_effort, "default effort"],
+    ];
+    for (const [value, label] of rows) {
+      const d = document.createElement("div");
+      d.className = "fact";
+      d.innerHTML = `<b></b><span></span>`;
+      d.querySelector("b").textContent = value;
+      d.querySelector("span").textContent = label;
+      facts.append(d);
+    }
+    const skill = await api("/api/skill");
+    $("skill").textContent = skill.skill;
+  } catch (err) {
+    $("mode-badge").textContent = "offline";
+    $("mode-badge").className = "badge";
+  }
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const message = input.value.trim();
+  if (!message || busy) return;
+  busy = true;
+  const send = $("send"); send.disabled = true;
+  addMessage("user", message);
+  input.value = "";
+  const typing = addMessage("agent", "✦ thinking…");
+  typing.querySelector(".bubble").classList.add("typing");
+  try {
+    const data = await api("/api/chat", {
+      session_id: sessionId || undefined,
+      message,
+      context: $("context").value.trim() || undefined,
+      role: $("role").value,
+      effort: $("effort").value || undefined,
+      structured: $("structured").checked,
+    });
+    sessionId = data.session_id || sessionId;
+    localStorage.setItem("vesper.session", sessionId);
+    typing.remove();
+    const shown = data.answer || data.text;
+    const meta = `${data.model} · effort ${data.effort} · turn ${data.turn} · ${data.usage?.total_tokens ?? 0} tokens · ~$${(data.estimated_cost_usd ?? 0).toFixed(4)}${data.demo ? " · demo" : ""}`;
+    addMessage("agent", shown, meta);
+    $("stat-turn").textContent = data.turn;
+    $("stat-tokens").textContent = data.usage?.total_tokens ?? 0;
+    $("stat-cost").textContent = "$" + (data.estimated_cost_usd ?? 0).toFixed(4);
+    $("stat-effort").textContent = data.effort;
+  } catch (err) {
+    typing.remove();
+    const errEl = addMessage("agent", "⚠ " + err.message);
+    errEl.classList.add("error");
+  } finally {
+    busy = false;
+    send.disabled = false;
+    input.focus();
+  }
+});
+
+$("new-chat").addEventListener("click", async () => {
+  if (sessionId) {
+    try { await api("/api/reset", { session_id: sessionId }); } catch (_) {}
+  }
+  sessionId = "";
+  localStorage.removeItem("vesper.session");
+  messagesEl.innerHTML = `<div class="empty" id="empty"><div class="big">✦ Good evening.</div>
+    <p>New conversation started. The skill is the same; the history is fresh.</p></div>`;
+  ["stat-turn", "stat-tokens", "stat-cost", "stat-effort"].forEach((id) => {
+    $(id).textContent = id === "stat-effort" ? "—" : (id === "stat-cost" ? "$0.0000" : "0");
+  });
+});
+
+document.querySelectorAll(".chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    input.value = chip.dataset.sample;
+    input.focus();
+  });
+});
+
+input.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+
+init();
+</script>
+</body>
+</html>
