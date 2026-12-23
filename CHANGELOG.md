@@ -7,6 +7,49 @@ All notable changes to SkillOpt are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- **Opus 5.6 high-end profile**: `high_end_preset()` in `skillopt.model.opus_5_6` plus `Vesper.for_high_end()` / `create_vesper("high_end")` — `xhigh` effort, 128K output ceiling, 25 turns, adaptive thinking, no manual thinking budget. Exposed as the `--high-end` / `--role high_end` CLI flag (dry-run prints the resolved settings) and as a role in all web apps. A scripted-transport test runs a structured first turn and a verbatim-history follow-up at the high-end settings.
+- **Vesper App** (`python -m vesper_app`): one unified web app merging chat, the Prompt Studio, and the creative studio (3D, video editor, prompt-to-video) behind a single shell, session store, and serving mode, with a redesigned sidebar UI. The standalone `vesper_web`, `vesper_prompt`, and `vesper_studio` servers remain available.
+- **Vesper Studio** (`python -m vesper_studio`): a local, $0.00 creative workspace with a dependency-free 3D scene builder (software renderer, orbit, flat shading), a browser video editor (trim, text overlay, filters, speed, WebM export via MediaRecorder), and a prompt-to-video generator driven by a local scene planner.
+- **Vesper Prompt Studio** (`python -m vesper_prompt`): a dependency-free
+  web app dedicated to prompting Vesper — compose a task with role,
+  effort, output budget, and turn limits, preview the exact system/user
+  prompts before sending, follow up in a session, and inspect the
+  answer, raw JSON, and history. Includes example prompts and
+  browser-saved prompts. Shares the `live` / `free` / `demo` modes
+  with `vesper_web`.
+- **Vesper free mode ($0.00)** (`skillopt.agents.free`): a local,
+  offline rule engine — safe AST-whitelisted arithmetic, unit
+  conversions, text tools, common Python code templates, and Opus
+  5.6 facts from the registry — wired into Vesper as
+  `free_local=True` / `create_vesper_free()`. Every free turn reports
+  `vesper-free-local` and exactly $0.00. The web UI gains a `free`
+  serving mode (auto-selected when no `claude` CLI is on PATH) next
+  to `live` and `demo`.
+- **Vesper, the Claude Opus 5.6 agent** (`skillopt.agents.vesper`): a
+  named, reusable agent on top of the Claude Code chat transport with
+  the Opus 5.6 seed skill built in, role factories (`optimizer` /
+  `target` / `coding`), effort-only thinking control, a frozen system
+  prompt, immutable history, `<answer>`/JSON response extraction, and
+  usage cost estimates. The transport is injectable for offline
+  testing; a `python -m skillopt.agents` CLI (with `--dry-run`) is
+  included. The pre-naming `Opus56Agent` names remain as aliases.
+- **Vesper web UI** (`python -m vesper_web`): a dependency-free
+  (stdlib HTTP server + static page) chat interface for Vesper with
+  role/effort controls, live usage and cost stats, and the carried
+  skill on display. `--demo` (or `VESPER_DEMO=1`) answers with a
+  deterministic stand-in transport; without it, chat goes through
+  the real `claude` CLI.
+- **Claude Opus 5.6 support** (`claude-opus-5-6`): a single source of
+  truth in `skillopt/model/opus_5_6.py` (identity, 1M-token context /
+  128K output ceiling, adaptive-thinking-always-on effort rules,
+  pricing, 30-day retention note), model presets under
+  `configs/claude-opus-5-6/` (model-only `default.yaml` plus a runnable
+  SearchQA config and an Opus 5.6 seed skill), and a guide at
+  `docs/guide/claude-opus-5-6.md`. The Claude Code harness now
+  preserves `xhigh` effort and suppresses manual thinking budgets for
+  Opus 5.6 (which rejects them with a 400); `claude_chat` resolves
+  friendly names (`opus-5.6`, …) and fails fast on `off`/invalid
+  effort for Opus 5.6. Existing Sonnet 4.6 defaults are unchanged.
 - **SkillOpt-Sleep paired A/B evalkit** (`python -m skillopt_sleep.evalkit`):
   McNemar plus percentile-bootstrap CIs on a fixed task manifest, with
   task-cluster multi-seed inference and seeded null calibration for exact-test

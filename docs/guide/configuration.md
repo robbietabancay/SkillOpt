@@ -86,6 +86,29 @@ backend initialization. For the selected roles, these YAML values override
 forms. The environment model variables mainly seed direct library use; always
 set the role models in a training or evaluation config.
 
+### Claude Opus 5.6
+
+Opus 5.6 (`claude-opus-5-6`) runs through the existing Claude CLI
+backends, but not with their Sonnet-era defaults: adaptive thinking is
+always on (use `effort`, never a manual thinking budget), output is
+capped at 128K tokens, and the model requires 30-day data retention
+unless your organisation is ZDR-eligible. Use the ready-made preset
+instead of hand-swapping the model ID:
+
+```yaml
+model:
+  optimizer_backend: claude_chat
+  target_backend: claude_code_exec
+  optimizer: claude-opus-5-6
+  target: claude-opus-5-6
+  reasoning_effort: high
+  claude_code_exec_effort: medium
+  claude_code_exec_max_thinking_tokens: 0  # Opus 5.6 rejects manual budgets
+```
+
+See [Claude Opus 5.6](claude-opus-5-6.md) for the full preset,
+effort guidance, and migration notes.
+
 ### Training
 
 ```yaml

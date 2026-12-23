@@ -44,6 +44,7 @@ nav:
     - Installation: guide/installation.md
     - First Experiment: guide/first-experiment.md
     - Configuration: guide/configuration.md
+    - Claude Opus 5.6: guide/claude-opus-5-6.md
   - Core Concepts:
     - Training Loop: guide/training-loop.md
     - Skill Document: guide/skill-document.md

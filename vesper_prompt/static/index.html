@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vesper Prompt Studio — prompt the Claude Opus 5.6 agent</title>
+<meta name="description" content="Compose, preview, and send prompts to Vesper, the Claude Opus 5.6 agent for SkillOpt.">
+<style>
+  :root {
+    --bg: #0b0f1a; --panel: #141b31; --panel-2: #1a2340; --line: #263257;
+    --ink: #eef1fa; --muted: #9aa7c7; --quiet: #6d7ba3;
+    --amber: #f5b84b; --violet: #8b7cf6; --green: #4ade80; --rose: #fb7185;
+    --radius: 14px;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); font-family: var(--sans);
+    background:
+      radial-gradient(900px 480px at 85% -10%, rgba(245, 184, 75, .12), transparent 60%),
+      radial-gradient(800px 520px at -10% 90%, rgba(139, 124, 246, .14), transparent 60%),
+      var(--bg);
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 18px 26px; border-bottom: 1px solid var(--line);
+  }
+  .star {
+    width: 46px; height: 46px; display: grid; place-items: center; font-size: 25px;
+    border-radius: 14px; background: linear-gradient(140deg, #f5b84b, #8b7cf6);
+    box-shadow: 0 10px 28px rgba(245, 184, 75, .25);
+  }
+  header h1 { margin: 0; font-size: 24px; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px;
+    font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  .badge.demo { color: #0b0f1a; background: var(--amber); border-color: var(--amber); }
+  .badge.live { color: var(--green); border-color: var(--green); }
+  .layout { display: grid; grid-template-columns: 460px 1fr; min-height: calc(100vh - 82px); }
+  /* ── Composer ── */
+  .composer-side { padding: 22px 24px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+  .count { float: right; font-family: var(--mono); font-size: 12px; }
+  textarea, select, input[type="number"] {
+    width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font: inherit; font-size: 14px;
+  }
+  textarea { resize: vertical; line-height: 1.55; }
+  #task { min-height: 110px; }
+  #context { min-height: 56px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+  .check input { width: 16px; height: 16px; accent-color: var(--amber); }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  button {
+    cursor: pointer; border: 0; border-radius: 10px; padding: 11px 18px;
+    font: inherit; font-weight: 700; font-size: 14px;
+  }
+  button.primary { background: linear-gradient(140deg, #f5b84b, #e8963c); color: #171203; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    cursor: pointer; border: 1px solid var(--line); background: var(--panel);
+    color: var(--ink); border-radius: 999px; padding: 7px 12px; font-size: 13px;
+  }
+  .chip:hover { border-color: var(--amber); }
+  .saved { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .saved .chip { display: inline-flex; gap: 6px; align-items: center; }
+  .saved .del { color: var(--rose); font-weight: 700; }
+  h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); }
+  .hint { color: var(--quiet); font-size: 12px; }
+  /* ── Thread + inspector ── */
+  .thread-side { display: flex; flex-direction: column; min-width: 0; }
+  .thread { flex: 1; overflow-y: auto; padding: 22px 26px; display: flex; flex-direction: column; gap: 14px; }
+  .empty { margin: auto; text-align: center; color: var(--muted); max-width: 520px; }
+  .empty .big { font-size: 22px; color: var(--ink); margin-bottom: 8px; }
+  .msg { max-width: 780px; }
+  .msg .who { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--quiet); margin-bottom: 5px; }
+  .msg.user { align-self: flex-end; }
+  .msg.user .bubble { background: linear-gradient(140deg, #f5b84b, #e8963c); color: #171203; }
+  .msg.agent .bubble { background: var(--panel-2); border: 1px solid var(--line); }
+  .msg.error .bubble { border: 1px solid var(--rose); color: #fecdd3; background: rgba(251, 113, 133, .08); }
+  .bubble { border-radius: var(--radius); padding: 14px 16px; white-space: pre-wrap; line-height: 1.6; font-size: 15px; word-wrap: break-word; }
+  .msg .meta { margin-top: 6px; font-family: var(--mono); font-size: 12px; color: var(--quiet); display: flex; gap: 10px; flex-wrap: wrap; }
+  .typing { color: var(--muted); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  .inspector { border-top: 1px solid var(--line); padding: 14px 26px 20px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tab {
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 600;
+  }
+  .tab.active { color: #171203; background: var(--amber); border-color: var(--amber); }
+  .panel {
+    background: #0d1324; border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px; max-height: 320px; overflow: auto; white-space: pre-wrap;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #c9d4f2;
+  }
+  .panel .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .panel .head b { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--quiet); }
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 16px; font-size: 14px; display: none; z-index: 10;
+  }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; }
+    .composer-side { border-right: 0; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="star" aria-hidden="true">✦</div>
+  <div>
+    <h1>Vesper Prompt Studio</h1>
+    <p>Prompt Vesper — the Claude Opus 5.6 agent. Preview the prompts, then send.</p>
+  </div>
+  <span id="mode-badge" class="badge" style="margin-left:auto">connecting…</span>
+  <span id="model-badge" class="badge">claude-opus-5-6</span>
+</header>
+
+<div class="layout">
+  <section class="composer-side">
+    <div>
+      <label for="task">Prompt <span class="count" id="task-count">0</span></label>
+      <textarea id="task" placeholder="Give Vesper a task… e.g. Explain adaptive thinking in three bullet points."></textarea>
+    </div>
+    <div>
+      <label for="context">Context <span class="count" id="context-count">0</span></label>
+      <textarea id="context" placeholder="Background for the first message only…"></textarea>
+    </div>
+    <div class="grid2">
+      <div>
+        <label for="role">Role</label>
+        <select id="role">
+          <option value="target">Target — general</option>
+          <option value="optimizer">Optimizer — reflection</option>
+          <option value="coding">Coding — long-running</option>
+          <option value="high_end">High end — xhigh · 128K</option>
+        </select>
+      </div>
+      <div>
+        <label for="effort">Effort</label>
+        <select id="effort">
+          <option value="">Role default</option>
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+          <option value="xhigh">xhigh</option>
+          <option value="max">max</option>
+        </select>
+      </div>
+      <div>
+        <label for="max-output">Max output tokens</label>
+        <input type="number" id="max-output" value="32768" min="1" max="128000">
+      </div>
+      <div>
+        <label for="max-turns">Max turns</label>
+        <input type="number" id="max-turns" value="10" min="1" max="100">
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="structured"> Structured JSON response</label>
+    <div class="actions">
+      <button class="primary" id="send" type="button">Send to Vesper</button>
+      <button class="ghost" id="preview" type="button">Preview prompts</button>
+      <button class="ghost" id="reset" type="button">New session</button>
+    </div>
+    <p class="hint">Ctrl/⌘+Enter sends · changing role, effort, or limits starts a fresh session</p>
+
+    <div>
+      <h2>Example prompts</h2>
+      <div class="examples" id="examples"></div>
+    </div>
+    <div>
+      <h2>Saved prompts</h2>
+      <div class="saved" id="saved">
+        <input type="text" id="save-name" placeholder="Name…" style="width:150px">
+        <button class="ghost" id="save-btn" type="button">Save current</button>
+        <span class="hint" id="saved-empty">None yet — stored only in this browser.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="thread-side">
+    <div class="thread" id="thread">
+      <div class="empty" id="empty">
+        <div class="big">✦ Ready when you are.</div>
+        <p>Write a prompt on the left, hit <b>Preview prompts</b> to see exactly what
+        Vesper receives, then <b>Send to Vesper</b>. Follow-ups keep the whole
+        conversation — Vesper never edits history.</p>
+      </div>
+    </div>
+    <div class="inspector">
+      <div class="tabs">
+        <button class="tab active" data-tab="answer" type="button">Answer</button>
+        <button class="tab" data-tab="json" type="button">Raw JSON</button>
+        <button class="tab" data-tab="history" type="button">History</button>
+        <button class="tab" data-tab="preview" type="button">Prompt preview</button>
+        <button class="ghost" id="copy-btn" type="button" style="margin-left:auto">Copy visible</button>
+      </div>
+      <div class="panel" id="panel"><div class="head"><b>Answer</b></div><span style="color:var(--quiet)">Send a prompt to see the answer here.</span></div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const thread = $("thread"), taskEl = $("task"), contextEl = $("context");
+let sessionId = localStorage.getItem("vesper_prompt.session") || "";
+let busy = false;
+let lastResult = null, lastPreview = null, lastHistory = null;
+let activeTab = "answer";
+
+const EXAMPLES = [
+  ["Arithmetic", "What is 6 × 7? Answer in <answer> tags."],
+  ["Explain", "Explain adaptive thinking in three bullet points."],
+  ["Conversion", "Convert 100 km to miles."],
+  ["Code", "Write a Python function that reverses a linked list, with a docstring."],
+  ["Opus facts", "What is the context window, output limit, and default effort of Claude Opus 5.6?"],
+  ["Text tool", "How many words are in 'the quick brown fox jumps over the lazy dog'?"],
+];
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function toast(msg) {
+  const el = $("toast"); el.textContent = msg; el.style.display = "block";
+  setTimeout(() => { el.style.display = "none"; }, 2400);
+}
+
+function collect() {
+  return {
+    task: taskEl.value.trim(),
+    context: contextEl.value.trim() || undefined,
+    role: $("role").value,
+    effort: $("effort").value || undefined,
+    max_output_tokens: Number($("max-output").value) || 32768,
+    max_turns: Number($("max-turns").value) || 10,
+    structured: $("structured").checked,
+  };
+}
+
+function addMessage(who, text, meta) {
+  $("empty")?.remove();
+  const wrap = document.createElement("div");
+  wrap.className = "msg " + who;
+  const whoEl = document.createElement("div");
+  whoEl.className = "who";
+  whoEl.textContent = who === "user" ? "You" : "✦ Vesper";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = text;
+  wrap.append(whoEl, bubble);
+  if (meta) {
+    const m = document.createElement("div");
+    m.className = "meta"; m.textContent = meta;
+    wrap.append(m);
+  }
+  thread.append(wrap);
+  thread.scrollTop = thread.scrollHeight;
+  return wrap;
+}
+
+function renderPanel() {
+  const panel = $("panel");
+  const heads = { answer: "Answer", json: "Raw JSON", history: "History", preview: "Prompt preview" };
+  let body = "";
+  if (activeTab === "answer") {
+    body = lastResult
+      ? (lastResult.answer || lastResult.text)
+      : "Send a prompt to see the answer here.";
+  } else if (activeTab === "json") {
+    body = lastResult ? JSON.stringify(lastResult, null, 2) : "No result yet.";
+  } else if (activeTab === "history") {
+    body = lastHistory ? JSON.stringify(lastHistory, null, 2) : "No session history loaded yet.";
+  } else if (activeTab === "preview") {
+    body = lastPreview
+      ? `=== SYSTEM PROMPT ===\n${lastPreview.system_prompt}\n\n=== USER PROMPT ===\n${lastPreview.user_prompt}`
+      : "Hit Preview prompts to see the exact system/user prompts.";
+  }
+  panel.innerHTML = "";
+  const head = document.createElement("div");
+  head.className = "head";
+  const title = document.createElement("b"); title.textContent = heads[activeTab];
+  head.append(title);
+  const pre = document.createElement("div");
+  pre.textContent = body;
+  panel.append(head, pre);
+}
+
+document.querySelectorAll(".tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+    tab.classList.add("active");
+    activeTab = tab.dataset.tab;
+    renderPanel();
+  });
+});
+
+$("copy-btn").addEventListener("click", async () => {
+  const text = $("panel").textContent;
+  try { await navigator.clipboard.writeText(text); toast("Copied to clipboard."); }
+  catch (_) { toast("Clipboard unavailable in this browser."); }
+});
+
+async function refreshHistory() {
+  if (!sessionId) { lastHistory = null; return; }
+  try {
+    const res = await fetch(`/api/history?session_id=${encodeURIComponent(sessionId)}`);
+    if (res.ok) lastHistory = await res.json();
+  } catch (_) { /* history is best-effort */ }
+  if (activeTab === "history") renderPanel();
+}
+
+async function send() {
+  const payload = collect();
+  if (!payload.task) { toast("Write a prompt first."); taskEl.focus(); return; }
+  if (busy) return;
+  busy = true;
+  const sendBtn = $("send"); sendBtn.disabled = true;
+  addMessage("user", payload.task);
+  const typing = addMessage("agent", "✦ thinking…");
+  typing.querySelector(".bubble").classList.add("typing");
+  try {
+    const data = await api("/api/prompt", { ...payload, session_id: sessionId || undefined });
+    sessionId = data.session_id || sessionId;
+    localStorage.setItem("vesper_prompt.session", sessionId);
+    lastResult = data;
+    typing.remove();
+    addMessage("agent", data.answer || data.text,
+      `${data.model} · effort ${data.effort} · turn ${data.turn} · ${data.usage?.total_tokens ?? 0} tokens · ~$${(data.estimated_cost_usd ?? 0).toFixed(4)}${data.free ? " · free" : ""}${data.demo ? " · demo" : ""}`);
+    activeTab = "answer";
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === "answer"));
+    renderPanel();
+    refreshHistory();
+  } catch (err) {
+    typing.remove();
+    const errEl = addMessage("agent", "⚠ " + err.message);
+    errEl.classList.add("error");
+  } finally {
+    busy = false; sendBtn.disabled = false; taskEl.focus();
+  }
+}
+
+$("send").addEventListener("click", send);
+$("preview").addEventListener("click", async () => {
+  const payload = collect();
+  if (!payload.task) { toast("Write a prompt first."); return; }
+  try {
+    lastPreview = await api("/api/preview", payload);
+    activeTab = "preview";
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === "preview"));
+    renderPanel();
+    toast("Preview built — no model call made.");
+  } catch (err) { toast(err.message); }
+});
+
+$("reset").addEventListener("click", async () => {
+  if (sessionId) {
+    try { await api("/api/reset", { session_id: sessionId }); } catch (_) {}
+  }
+  sessionId = "";
+  localStorage.removeItem("vesper_prompt.session");
+  lastResult = null; lastPreview = null; lastHistory = null;
+  thread.innerHTML = `<div class="empty" id="empty"><div class="big">✦ Fresh session.</div>
+    <p>The skill is the same; the history is empty.</p></div>`;
+  renderPanel();
+});
+
+taskEl.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    send();
+  }
+});
+taskEl.addEventListener("input", () => { $("task-count").textContent = taskEl.value.length; });
+contextEl.addEventListener("input", () => { $("context-count").textContent = contextEl.value.length; });
+
+for (const [label, prompt] of EXAMPLES) {
+  const chip = document.createElement("button");
+  chip.className = "chip"; chip.type = "button"; chip.textContent = label;
+  chip.addEventListener("click", () => { taskEl.value = prompt; taskEl.focus(); });
+  $("examples").append(chip);
+}
+
+/* Saved prompts: browser-local only. */
+function loadSaved() {
+  try { return JSON.parse(localStorage.getItem("vesper_prompt.saved") || "[]"); }
+  catch (_) { return []; }
+}
+function renderSaved() {
+  const box = $("saved");
+  box.querySelectorAll(".chip").forEach((el) => el.remove());
+  $("saved-empty").style.display = loadSaved().length ? "none" : "";
+  for (const entry of loadSaved()) {
+    const chip = document.createElement("button");
+    chip.className = "chip"; chip.type = "button";
+    chip.textContent = entry.name;
+    chip.title = "Load this prompt";
+    chip.addEventListener("click", () => {
+      taskEl.value = entry.task; contextEl.value = entry.context || "";
+      taskEl.focus();
+    });
+    const del = document.createElement("span");
+    del.className = "del"; del.textContent = "×"; del.title = "Delete";
+    del.addEventListener("click", (event) => {
+      event.stopPropagation();
+      localStorage.setItem("vesper_prompt.saved",
+        JSON.stringify(loadSaved().filter((e) => e.name !== entry.name)));
+      renderSaved();
+    });
+    chip.append(del);
+    box.append(chip);
+  }
+}
+$("save-btn").addEventListener("click", () => {
+  const name = $("save-name").value.trim();
+  if (!name || !taskEl.value.trim()) { toast("Give the prompt a name and some text first."); return; }
+  const saved = loadSaved().filter((e) => e.name !== name);
+  saved.push({ name, task: taskEl.value.trim(), context: contextEl.value.trim() });
+  localStorage.setItem("vesper_prompt.saved", JSON.stringify(saved));
+  $("save-name").value = "";
+  renderSaved();
+  toast(`Saved “${name}”.`);
+});
+renderSaved();
+
+async function init() {
+  try {
+    const health = await api("/api/health");
+    const badge = $("mode-badge");
+    if (health.mode === "free") {
+      badge.textContent = "free mode · $0.00"; badge.className = "badge demo";
+    } else if (health.demo) {
+      badge.textContent = "demo mode"; badge.className = "badge demo";
+    } else {
+      badge.textContent = "live — claude CLI"; badge.className = "badge live";
+    }
+    $("model-badge").textContent = health.model;
+    if (sessionId) refreshHistory();
+  } catch (_) {
+    $("mode-badge").textContent = "offline";
+  }
+  renderPanel();
+}
+init();
+</script>
+</body>
+</html>

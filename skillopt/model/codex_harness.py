@@ -27,6 +27,7 @@ from skillopt.model.copilot_backend import (
     build_copilot_subprocess_env,
     parse_copilot_jsonl,
 )
+from skillopt.model.opus_5_6 import is_opus_5_6
 
 ANSWER_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -651,11 +652,28 @@ def _claude_effort(value: Any) -> str:
     effort = str(value or "medium").strip().lower()
     if effort in {"", "none", "off"}:
         return ""
-    if effort == "xhigh":
-        return "max"
-    if effort not in {"low", "medium", "high", "max"}:
+    # ``xhigh`` is a real effort level (notably on Claude Opus 5.6), so
+    # preserve it instead of downgrading it to ``max``.
+    if effort not in {"low", "medium", "high", "xhigh", "max"}:
         return "medium"
     return effort
+
+
+def _max_thinking_tokens_for_model(model: str, configured: Any) -> int:
+    """Return the manual thinking budget to pass for *model*, or 0.
+
+    Claude Opus 5.6 rejects manual thinking budgets with a 400
+    (adaptive thinking is always on; ``effort`` controls depth), so a
+    configured budget must be suppressed for it. Other models keep the
+    configured value. See ``skillopt.model.opus_5_6``.
+    """
+    try:
+        value = int(configured or 0)
+    except (TypeError, ValueError):
+        return 0
+    if value <= 0 or is_opus_5_6(model):
+        return 0
+    return value
 
 
 def _json_default(obj: Any) -> Any:
@@ -842,7 +860,7 @@ def _run_claude_code_sdk_exec(
         effort = _claude_effort(config.get("effort"))
         if effort:
             kwargs["effort"] = effort
-        max_thinking_tokens = int(config.get("max_thinking_tokens", 0) or 0)
+        max_thinking_tokens = _max_thinking_tokens_for_model(model, config.get("max_thinking_tokens", 0))
         if max_thinking_tokens > 0:
             kwargs["max_thinking_tokens"] = max_thinking_tokens
         options = ClaudeAgentOptions(**kwargs)
@@ -917,7 +935,7 @@ def _run_claude_code_cli_exec(
     effort = _claude_effort(config.get("effort"))
     if effort:
         cmd.extend(["--effort", effort])
-    max_thinking_tokens = int(config.get("max_thinking_tokens", 0) or 0)
+    max_thinking_tokens = _max_thinking_tokens_for_model(model, config.get("max_thinking_tokens", 0))
     if max_thinking_tokens > 0:
         cmd.extend(["--max-thinking-tokens", str(max_thinking_tokens)])
     for data_dir in data_dirs or []:
@@ -1110,7 +1128,7 @@ def _run_claude_code_sdk_chat_exec(
             effort_value = _claude_effort(effort if effort is not None else config.get("effort"))
             if effort_value:
                 kwargs["effort"] = effort_value
-            max_thinking_tokens = int(config.get("max_thinking_tokens", 0) or 0)
+            max_thinking_tokens = _max_thinking_tokens_for_model(model, config.get("max_thinking_tokens", 0))
             if max_thinking_tokens > 0:
                 kwargs["max_thinking_tokens"] = max_thinking_tokens
             options = ClaudeAgentOptions(**kwargs)

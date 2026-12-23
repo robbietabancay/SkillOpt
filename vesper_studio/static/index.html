@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vesper Studio — 3D, video editor &amp; prompt-to-video</title>
+<meta name="description" content="Vesper Studio: build 3D scenes, edit video in the browser, and generate video from a prompt. Local and $0.00.">
+<style>
+  :root {
+    --bg: #0b0f1a; --panel: #141b31; --panel-2: #1a2340; --line: #263257;
+    --ink: #eef1fa; --muted: #9aa7c7; --quiet: #6d7ba3;
+    --amber: #f5b84b; --violet: #8b7cf6; --green: #4ade80; --rose: #fb7185;
+    --radius: 14px;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--ink); font-family: var(--sans);
+    background:
+      radial-gradient(900px 480px at 85% -10%, rgba(245, 184, 75, .12), transparent 60%),
+      radial-gradient(800px 520px at -10% 90%, rgba(139, 124, 246, .14), transparent 60%),
+      var(--bg);
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 18px 26px; border-bottom: 1px solid var(--line);
+  }
+  .star {
+    width: 46px; height: 46px; display: grid; place-items: center; font-size: 25px;
+    border-radius: 14px; background: linear-gradient(140deg, #f5b84b, #8b7cf6);
+    box-shadow: 0 10px 28px rgba(245, 184, 75, .25);
+  }
+  header h1 { margin: 0; font-size: 24px; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px;
+    font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  .badge.free { color: #0b0f1a; background: var(--amber); border-color: var(--amber); }
+  nav.tabs { display: flex; gap: 8px; padding: 14px 26px 0; flex-wrap: wrap; }
+  nav.tabs button {
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 999px; padding: 9px 18px; font: inherit; font-weight: 700; font-size: 14px; cursor: pointer;
+  }
+  nav.tabs button.active { color: #171203; background: var(--amber); border-color: var(--amber); }
+  .workspace { display: grid; grid-template-columns: 340px 1fr; gap: 0; min-height: calc(100vh - 140px); }
+  .controls { padding: 22px 24px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+  .stage { padding: 22px 26px; display: flex; flex-direction: column; gap: 14px; }
+  h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--quiet); }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+  input[type="text"], input[type="number"], input[type="range"], select, textarea {
+    width: 100%; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    font: inherit; font-size: 14px;
+  }
+  input[type="color"] { width: 100%; height: 38px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .slider-row { display: flex; align-items: center; gap: 10px; }
+  .slider-row span { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 42px; text-align: right; }
+  button {
+    cursor: pointer; border: 0; border-radius: 10px; padding: 11px 16px;
+    font: inherit; font-weight: 700; font-size: 14px;
+  }
+  button.primary { background: linear-gradient(140deg, #f5b84b, #e8963c); color: #171203; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
+  button.danger { background: transparent; color: var(--rose); border: 1px solid var(--rose); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    cursor: pointer; border: 1px solid var(--line); background: var(--panel);
+    color: var(--ink); border-radius: 999px; padding: 7px 12px; font-size: 13px;
+  }
+  .chip:hover { border-color: var(--amber); }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+  .check input { width: 16px; height: 16px; accent-color: var(--amber); }
+  .hint { color: var(--quiet); font-size: 12px; line-height: 1.6; }
+  .obj-list { display: flex; flex-direction: column; gap: 8px; }
+  .obj {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+  }
+  .obj.selected { border-color: var(--amber); }
+  .obj .dot { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+  .obj b { font-size: 14px; }
+  .obj span { color: var(--muted); font-size: 12px; margin-left: auto; font-family: var(--mono); }
+  .obj .del { color: var(--rose); font-weight: 700; padding: 2px 8px; }
+  canvas {
+    width: 100%; max-height: 620px; border-radius: var(--radius);
+    border: 1px solid var(--line); background: #0d1324; display: block;
+  }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+  .stats b { color: var(--ink); }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px; max-height: 240px; overflow: auto; white-space: pre-wrap;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: #c9d4f2;
+  }
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 16px; font-size: 14px; display: none; z-index: 10;
+  }
+  .page { display: none; }
+  .page.active { display: block; }
+  .workspace > .controls, .workspace > .stage { padding-top: 4px; }
+  @media (max-width: 960px) {
+    .workspace { grid-template-columns: 1fr; }
+    .controls { border-right: 0; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="star" aria-hidden="true">✦</div>
+  <div>
+    <h1>Vesper Studio</h1>
+    <p>3D scenes · video editor · prompt-to-video — made with Vesper, the Claude Opus 5.6 agent.</p>
+  </div>
+  <span id="mode-badge" class="badge free" style="margin-left:auto">local · $0.00</span>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button data-page="3d" class="active" type="button">🧊 3D Studio</button>
+  <button data-page="editor" type="button">🎬 Video Editor</button>
+  <button data-page="generate" type="button">✦ Prompt to Video</button>
+</nav>
+
+<!-- ══════════ 3D ══════════ -->
+<div class="page active" id="page-3d">
+  <div class="workspace">
+    <section class="controls">
+      <div>
+        <h2>Add object</h2>
+        <div class="actions">
+          <button class="ghost" data-add="cube" type="button">Cube</button>
+          <button class="ghost" data-add="pyramid" type="button">Pyramid</button>
+          <button class="ghost" data-add="sphere" type="button">Sphere</button>
+          <button class="ghost" data-add="cone" type="button">Cone</button>
+        </div>
+      </div>
+      <div>
+        <h2>Scene</h2>
+        <label class="check"><input type="checkbox" id="autorotate"> Auto-rotate</label>
+        <label class="check"><input type="checkbox" id="wireframe"> Wireframe</label>
+        <label for="light-angle">Light angle</label>
+        <div class="slider-row"><input type="range" id="light-angle" min="0" max="360" value="35"><span id="light-val">35°</span></div>
+      </div>
+      <div>
+        <h2>Selected object</h2>
+        <div id="selected-name" class="hint">Select an object.</div>
+        <label for="obj-color">Color</label>
+        <input type="color" id="obj-color" value="#f5b84b">
+        <label for="obj-scale">Scale</label>
+        <div class="slider-row"><input type="range" id="obj-scale" min="0.4" max="2.5" step="0.05" value="1"><span id="scale-val">1.00</span></div>
+        <label>Rotation (degrees)</label>
+        <div class="grid2">
+          <div><label for="rot-x">X</label><input type="number" id="rot-x" value="0"></div>
+          <div><label for="rot-y">Y</label><input type="number" id="rot-y" value="0"></div>
+          <div><label for="rot-z">Z</label><input type="number" id="rot-z" value="0"></div>
+          <div><label for="obj-height">Height (Y)</label><input type="number" id="obj-height" value="0" step="0.25"></div>
+        </div>
+      </div>
+      <div>
+        <h2>Objects</h2>
+        <div class="obj-list" id="obj-list"></div>
+      </div>
+      <p class="hint">Drag the canvas to orbit. The renderer is dependency-free software 3D with flat shading — right in the browser.</p>
+    </section>
+    <section class="stage">
+      <div class="stats">
+        <span>triangles <b id="stat-tris">0</b></span>
+        <span>objects <b id="stat-objs">0</b></span>
+        <span>fps <b id="stat-fps">—</b></span>
+        <span>mode <b>local · $0.00</b></span>
+      </div>
+      <canvas id="gl" width="960" height="600"></canvas>
+      <p class="hint">Tip: add a few objects, spin the light, and toggle wireframe to see the geometry.</p>
+    </section>
+  </div>
+</div>
+
+<!-- ══════════ VIDEO EDITOR ══════════ -->
+<div class="page" id="page-editor">
+  <div class="workspace">
+    <section class="controls">
+      <div>
+        <h2>Source</h2>
+        <input type="file" id="video-file" accept="video/*">
+        <p class="hint" id="source-info">No video yet — the canvas shows a placeholder scene. Pick a file to edit it.</p>
+      </div>
+      <div>
+        <h2>Playback</h2>
+        <div class="actions">
+          <button class="primary" id="play-btn" type="button">▶ Play</button>
+          <button class="ghost" id="stop-btn" type="button">■ Stop</button>
+        </div>
+        <label for="seek">Seek</label>
+        <div class="slider-row"><input type="range" id="seek" min="0" max="100" step="0.1" value="0"><span id="seek-val">0.0s</span></div>
+        <label for="speed">Speed</label>
+        <select id="speed">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+      </div>
+      <div>
+        <h2>Trim (in / out)</h2>
+        <label for="trim-start">Start</label>
+        <div class="slider-row"><input type="range" id="trim-start" min="0" max="100" step="0.1" value="0"><span id="trim-start-val">0.0s</span></div>
+        <label for="trim-end">End</label>
+        <div class="slider-row"><input type="range" id="trim-end" min="0" max="100" step="0.1" value="100"><span id="trim-end-val">—</span></div>
+      </div>
+      <div>
+        <h2>Text overlay</h2>
+        <input type="text" id="overlay-text" placeholder="Title text…">
+        <div class="grid2" style="margin-top:10px">
+          <div><label for="overlay-pos">Position</label>
+            <select id="overlay-pos">
+              <option value="bottom">Bottom</option>
+              <option value="top">Top</option>
+              <option value="center">Center</option>
+            </select></div>
+          <div><label for="overlay-color">Color</label><input type="color" id="overlay-color" value="#f5b84b"></div>
+        </div>
+        <label for="overlay-size">Size</label>
+        <div class="slider-row"><input type="range" id="overlay-size" min="18" max="90" value="42"><span id="overlay-size-val">42px</span></div>
+      </div>
+      <div>
+        <h2>Filter</h2>
+        <select id="filter">
+          <option value="none" selected>None</option>
+          <option value="warm">Warm</option>
+          <option value="vivid">Vivid</option>
+          <option value="mono">Mono</option>
+          <option value="bright">Bright</option>
+          <option value="cool">Cool</option>
+        </select>
+      </div>
+      <button class="primary" id="export-btn" type="button">⬇ Export trimmed WebM</button>
+      <p class="hint">Export renders the trimmed range (with overlay and filter) through your browser's MediaRecorder. Files stay on your device.</p>
+    </section>
+    <section class="stage">
+      <div class="stats">
+        <span>duration <b id="stat-duration">—</b></span>
+        <span>selected <b id="stat-selected">—</b></span>
+        <span>overlay <b id="stat-overlay">off</b></span>
+        <span>mode <b>local · $0.00</b></span>
+      </div>
+      <canvas id="editor" width="960" height="540"></canvas>
+      <video id="source-video" hidden preload="auto"></video>
+      <p class="hint">Load any video file — it is never uploaded anywhere.</p>
+    </section>
+  </div>
+</div>
+
+<!-- ══════════ PROMPT TO VIDEO ══════════ -->
+<div class="page" id="page-generate">
+  <div class="workspace">
+    <section class="controls">
+      <div>
+        <label for="gen-prompt">Describe the video</label>
+        <textarea id="gen-prompt" rows="4" placeholder="e.g. A sunset over the ocean with waves, clouds and a sailboat"></textarea>
+      </div>
+      <div class="chips" id="gen-chips"></div>
+      <div class="grid2">
+        <div>
+          <label for="gen-duration">Duration</label>
+          <select id="gen-duration">
+            <option value="3">3 seconds</option>
+            <option value="5" selected>5 seconds</option>
+            <option value="10">10 seconds</option>
+          </select>
+        </div>
+        <div>
+          <label for="gen-resolution">Resolution</label>
+          <select id="gen-resolution">
+            <option value="640x360">640 × 360</option>
+            <option value="960x540" selected>960 × 540</option>
+            <option value="1280x720">1280 × 720</option>
+          </select>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="primary" id="gen-plan" type="button">Plan scene</button>
+        <button class="ghost" id="gen-play" type="button">▶ Preview</button>
+        <button class="ghost" id="gen-export" type="button">⬇ Export WebM</button>
+      </div>
+      <p class="hint">Scenes are generated procedurally in the browser from the plan — no cloud rendering, $0.00.</p>
+      <div>
+        <h2>Scene plan</h2>
+        <div class="panel" id="gen-plan-out" style="max-height:300px">Describe a scene, then hit “Plan scene”.</div>
+      </div>
+    </section>
+    <section class="stage">
+      <div class="stats">
+        <span>scene <b id="gen-scene">—</b></span>
+        <span>duration <b id="gen-dur">5s</b></span>
+        <span>resolution <b id="gen-res">960 × 540</b></span>
+        <span>mode <b>local · $0.00</b></span>
+      </div>
+      <canvas id="gen" width="960" height="540"></canvas>
+      <p class="hint">Preview loops. Export records the first full pass as a WebM file.</p>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

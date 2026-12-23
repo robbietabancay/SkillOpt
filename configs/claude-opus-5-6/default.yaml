@@ -1,0 +1,32 @@
+# Claude Opus 5.6 model preset — optimizer + target on claude-opus-5-6.
+#
+# Model-only: inherits every other default from _base_/default.yaml and
+# overrides just the model section. Use it as a starting point for any
+# environment, e.g. by copying the `model:` block into your env config,
+# or see searchqa.yaml for a ready-made example on one environment.
+#
+# This file is the YAML twin of `skillopt.model.opus_5_6.model_preset()`;
+# a test keeps the two in sync.
+#
+# Opus 5.6 notes (see docs/guide/claude-opus-5-6.md):
+#   * Adaptive thinking is always on — depth is controlled by `effort`,
+#     never by a manual thinking budget.
+#   * `claude_code_exec_max_thinking_tokens: 0` is deliberate: the base
+#     config's 16,384-token budget would be rejected with a 400.
+#   * Requires 30-day data retention unless your organisation is
+#     eligible for zero data retention (ZDR).
+
+_base_: ../_base_/default.yaml
+
+model:
+  backend: claude_chat
+  optimizer: claude-opus-5-6
+  target: claude-opus-5-6
+  optimizer_backend: claude_chat
+  target_backend: claude_code_exec
+  reasoning_effort: high
+  rewrite_reasoning_effort: ""
+  rewrite_max_completion_tokens: 64000
+  claude_code_exec_effort: medium
+  claude_code_exec_max_thinking_tokens: 0
+  claude_trace_to_optimizer: true

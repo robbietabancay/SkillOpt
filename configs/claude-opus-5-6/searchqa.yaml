@@ -1,0 +1,32 @@
+# SearchQA training run on Claude Opus 5.6 (optimizer + target).
+#
+# Inherits the SearchQA environment config and swaps both roles onto
+# Opus 5.6, starting from the Opus 5.6 seed skill instead of the generic
+# initial skill. Requires the `claude` CLI, logged in, with access to
+# claude-opus-5-6 (30-day data retention unless your organisation is
+# ZDR-eligible). Materialise the SearchQA split first if
+# data/searchqa_split is not present yet (see docs/guide/installation.md).
+#
+# Run:
+#   python scripts/train.py --config configs/claude-opus-5-6/searchqa.yaml
+
+_base_: ../searchqa/default.yaml
+
+model:
+  backend: claude_chat
+  optimizer: claude-opus-5-6
+  target: claude-opus-5-6
+  optimizer_backend: claude_chat
+  target_backend: claude_code_exec
+  reasoning_effort: high
+  rewrite_reasoning_effort: ""
+  rewrite_max_completion_tokens: 64000
+  claude_code_exec_effort: medium
+  # Opus 5.6 rejects manual thinking budgets; effort controls depth.
+  claude_code_exec_max_thinking_tokens: 0
+  claude_trace_to_optimizer: true
+
+env:
+  name: searchqa
+  skill_init: configs/claude-opus-5-6/seed_skill.md
+  max_completion_tokens: 32768
